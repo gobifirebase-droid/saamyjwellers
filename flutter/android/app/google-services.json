@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "846870085188",
+    "project_id": "sammy-jewellers",
+    "storage_bucket": "sammy-jewellers.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:846870085188:android:cd2244483aa7b31a7d8611",
+        "android_client_info": {
+          "package_name": "com.sammyjewellers.sammy_jewellers"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB1DvBFbfJiO0ONz0OJn4E4bSKFSBBwJ30"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

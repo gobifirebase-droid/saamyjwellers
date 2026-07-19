@@ -1,0 +1,23 @@
+# IDE / OS
+.DS_Store
+Thumbs.db
+*.iml
+.idea/
+.vscode/
+
+# Flutter (also has its own .gitignore)
+flutter/.dart_tool/
+flutter/.flutter-plugins
+flutter/.flutter-plugins-dependencies
+flutter/.packages
+flutter/build/
+flutter/.pub-cache/
+flutter/.pub/
+flutter/*.log
+flutter/hs_err_pid*.log
+flutter/*.iml
+
+# Firebase local
+firebase/.firebase/
+firebase/firebase-debug.log
+firebase/firestore-debug.log

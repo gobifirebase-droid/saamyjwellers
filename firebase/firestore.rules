@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // MVP rules: open access for custom username/password auth.
+    // Tighten these before production (use Firebase Auth).
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}
