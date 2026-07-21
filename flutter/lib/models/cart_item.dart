@@ -6,15 +6,202 @@ class CartItem {
 
   CartItem({required this.product, this.quantity = 1});
 
-  double get lineTotal => product.finalPrice * quantity;
+  double get lineActualTotal => product.price * quantity;
+  double get linePaidTotal => product.finalPrice * quantity;
+  double get lineTotal => linePaidTotal;
 
   Map<String, dynamic> toMap() {
     return {
       'productId': product.id,
       'productCode': product.displayProductId,
-      'price': product.finalPrice,
+      'description': product.description,
+      'category': product.category,
+      'metal': product.metal,
+      'purity': product.purity,
+      'carat': product.carat.isEmpty ? '22' : product.carat,
+      'weightGrams': product.weightGrams,
+      'actualPrice': product.price,
+      'paidPrice': product.finalPrice,
+      'discountPercent': product.discountPercent,
       'quantity': quantity,
+      'lineActualAmount': lineActualTotal,
+      'linePaidAmount': linePaidTotal,
       'imageEmoji': product.imageEmoji,
+      'imageUrl': product.imageUrl,
     };
+  }
+}
+
+class OrderItem {
+  final String productId;
+  final String productCode;
+  final String description;
+  final String category;
+  final String metal;
+  final String purity;
+  final String carat;
+  final double weightGrams;
+  final double actualPrice;
+  final double paidPrice;
+  final double discountPercent;
+  final int quantity;
+  final double lineActualAmount;
+  final double linePaidAmount;
+  final String imageEmoji;
+  final String imageUrl;
+
+  const OrderItem({
+    required this.productId,
+    required this.productCode,
+    required this.description,
+    required this.category,
+    required this.metal,
+    required this.purity,
+    this.carat = '22',
+    required this.weightGrams,
+    required this.actualPrice,
+    required this.paidPrice,
+    required this.discountPercent,
+    required this.quantity,
+    required this.lineActualAmount,
+    required this.linePaidAmount,
+    this.imageEmoji = '💎',
+    this.imageUrl = '',
+  });
+
+  factory OrderItem.fromMap(Map<String, dynamic> map) {
+    final qty = (map['quantity'] as num?)?.toInt() ?? 1;
+    final actual = (map['actualPrice'] as num?)?.toDouble() ??
+        (map['price'] as num?)?.toDouble() ??
+        0;
+    final paid = (map['paidPrice'] as num?)?.toDouble() ??
+        (map['price'] as num?)?.toDouble() ??
+        actual;
+    return OrderItem(
+      productId: map['productId'] as String? ?? '',
+      productCode: map['productCode'] as String? ?? '',
+      description: map['description'] as String? ?? '',
+      category: map['category'] as String? ?? '',
+      metal: map['metal'] as String? ?? '',
+      purity: map['purity'] as String? ?? '',
+      carat: ProductModel.normalizeCarat(map['carat'] as String?),
+      weightGrams: (map['weightGrams'] as num?)?.toDouble() ?? 0,
+      actualPrice: actual,
+      paidPrice: paid,
+      discountPercent: (map['discountPercent'] as num?)?.toDouble() ?? 0,
+      quantity: qty,
+      lineActualAmount:
+          (map['lineActualAmount'] as num?)?.toDouble() ?? actual * qty,
+      linePaidAmount:
+          (map['linePaidAmount'] as num?)?.toDouble() ?? paid * qty,
+      imageEmoji: map['imageEmoji'] as String? ?? '💎',
+      imageUrl: map['imageUrl'] as String? ?? '',
+    );
+  }
+}
+
+class OrderModel {
+  final String id;
+  final String userId;
+  final String username;
+  final String customerName;
+  final String mobileNumber;
+  final String deliveryAddress;
+  final String city;
+  final String pincode;
+  final List<OrderItem> items;
+  final double actualAmount;
+  /// Amount due / collected — for pay-at-store this is due until paymentStatus is paid.
+  final double paidAmount;
+  final String paymentMethod;
+  final String paymentStatus;
+  final String status;
+  final DateTime placedAt;
+  final bool emailNotified;
+
+  const OrderModel({
+    required this.id,
+    required this.userId,
+    required this.username,
+    required this.customerName,
+    required this.mobileNumber,
+    required this.deliveryAddress,
+    this.city = '',
+    this.pincode = '',
+    required this.items,
+    required this.actualAmount,
+    required this.paidAmount,
+    this.paymentMethod = 'pay_at_store',
+    this.paymentStatus = 'pending',
+    required this.status,
+    required this.placedAt,
+    this.emailNotified = false,
+  });
+
+  double get totalWeightGrams =>
+      items.fold(0, (sum, i) => sum + (i.weightGrams * i.quantity));
+
+  String get paymentMethodLabel {
+    switch (paymentMethod) {
+      case 'pay_at_store':
+        return 'Pay at store';
+      default:
+        return paymentMethod;
+    }
+  }
+
+  String get paymentStatusLabel {
+    switch (paymentStatus) {
+      case 'paid':
+        return 'Paid';
+      case 'pending':
+        return 'Pending (pay at store)';
+      default:
+        return paymentStatus;
+    }
+  }
+
+  factory OrderModel.fromMap(String id, Map<String, dynamic> map) {
+    final rawItems = map['items'];
+    final items = <OrderItem>[];
+    if (rawItems is List) {
+      for (final e in rawItems) {
+        if (e is Map<String, dynamic>) {
+          items.add(OrderItem.fromMap(e));
+        } else if (e is Map) {
+          items.add(OrderItem.fromMap(Map<String, dynamic>.from(e)));
+        }
+      }
+    }
+
+    final paid = (map['paidAmount'] as num?)?.toDouble() ??
+        (map['total'] as num?)?.toDouble() ??
+        0;
+    final actual = (map['actualAmount'] as num?)?.toDouble() ?? paid;
+
+    return OrderModel(
+      id: id,
+      userId: map['userId'] as String? ?? '',
+      username: map['username'] as String? ?? '',
+      customerName: map['customerName'] as String? ?? '',
+      mobileNumber: map['mobileNumber'] as String? ??
+          (map['contact'] as String? ?? ''),
+      deliveryAddress: map['deliveryAddress'] as String? ?? '',
+      city: map['city'] as String? ?? '',
+      pincode: map['pincode'] as String? ?? '',
+      items: items,
+      actualAmount: actual,
+      paidAmount: paid,
+      paymentMethod: map['paymentMethod'] as String? ?? 'pay_at_store',
+      paymentStatus: map['paymentStatus'] as String? ?? 'pending',
+      status: map['status'] as String? ?? 'placed',
+      placedAt: DateTime.tryParse(
+            map['placedAt'] as String? ??
+                map['createdAt'] as String? ??
+                '',
+          ) ??
+          DateTime.now(),
+      emailNotified: map['emailNotified'] as bool? ?? false,
+    );
   }
 }

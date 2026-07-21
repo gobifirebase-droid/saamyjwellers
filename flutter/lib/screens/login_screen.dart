@@ -119,8 +119,8 @@ class _LoginScreenState extends State<LoginScreen>
             _passwordCtrl.text,
           );
       if (!mounted) return;
-      final isAdmin = context.read<AuthController>().isAdmin;
-      if (isAdmin) {
+      final auth = context.read<AuthController>();
+      if (auth.shouldShowAdminShell) {
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (_) => const AdminDashboardScreen()),
           (_) => false,

@@ -13,10 +13,12 @@ class BannerMarquee extends StatefulWidget {
     super.key,
     required this.banners,
     this.height = 180,
+    this.onBannerTap,
   });
 
   final List<BannerModel> banners;
   final double height;
+  final ValueChanged<BannerModel>? onBannerTap;
 
   @override
   State<BannerMarquee> createState() => _BannerMarqueeState();
@@ -80,8 +82,15 @@ class _BannerMarqueeState extends State<BannerMarquee> {
               final banner = widget.banners[index];
               final color = Color(banner.color.value);
               return Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
-                child: DecoratedBox(
+                padding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: widget.onBannerTap == null
+                        ? null
+                        : () => widget.onBannerTap!(banner),
+                    child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(18),
                     boxShadow: [
@@ -138,15 +147,16 @@ class _BannerMarqueeState extends State<BannerMarquee> {
                           ),
                         ),
                         Padding(
-                          padding: const EdgeInsets.all(18),
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
+                                  horizontal: 8,
+                                  vertical: 3,
                                 ),
                                 decoration: BoxDecoration(
                                   gradient: const LinearGradient(
@@ -160,41 +170,41 @@ class _BannerMarqueeState extends State<BannerMarquee> {
                                 child: Text(
                                   banner.type.toUpperCase(),
                                   style: GoogleFonts.cinzel(
-                                    fontSize: 9,
+                                    fontSize: 8,
                                     fontWeight: FontWeight.w800,
-                                    letterSpacing: 1.2,
+                                    letterSpacing: 1.0,
                                     color: AppColors.deepGold,
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 10),
+                              const SizedBox(height: 6),
                               Text(
                                 banner.title,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.cinzel(
                                   color: Colors.white,
-                                  fontSize: 20,
+                                  fontSize: 16,
                                   fontWeight: FontWeight.w700,
-                                  height: 1.15,
+                                  height: 1.1,
                                 ),
                               ),
-                              const SizedBox(height: 6),
+                              const SizedBox(height: 4),
                               Text(
                                 banner.subtitle,
-                                maxLines: 2,
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: Colors.white.withValues(alpha: 0.9),
-                                  fontSize: 13,
-                                  height: 1.3,
+                                  fontSize: 12,
+                                  height: 1.2,
                                 ),
                               ),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 6,
+                                  horizontal: 10,
+                                  vertical: 5,
                                 ),
                                 decoration: BoxDecoration(
                                   border: Border.all(color: AppColors.lightGold),
@@ -204,9 +214,9 @@ class _BannerMarqueeState extends State<BannerMarquee> {
                                   'EXPLORE NOW  →',
                                   style: GoogleFonts.cinzel(
                                     color: AppColors.lightGold,
-                                    fontSize: 10,
+                                    fontSize: 9,
                                     fontWeight: FontWeight.w700,
-                                    letterSpacing: 1.1,
+                                    letterSpacing: 1.0,
                                   ),
                                 ),
                               ),
@@ -217,11 +227,13 @@ class _BannerMarqueeState extends State<BannerMarquee> {
                     ),
                   ),
                 ),
+                  ),
+                ),
               );
             },
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: List.generate(widget.banners.length, (i) {

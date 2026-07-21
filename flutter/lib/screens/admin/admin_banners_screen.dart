@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../models/banner_model.dart';
 import '../../services/banner_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/admin_page_scaffold.dart';
 import '../../widgets/product_image.dart';
 import 'admin_banner_form_screen.dart';
 
@@ -13,15 +14,15 @@ class AdminBannersScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final service = BannerService();
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Manage Banners')),
+    return AdminPageScaffold(
+      title: 'Manage Banners',
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
           Navigator.of(context).push(
             MaterialPageRoute(builder: (_) => const AdminBannerFormScreen()),
           );
         },
-        backgroundColor: AppColors.burgundy,
+        backgroundColor: AppColors.deepGold,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add),
         label: const Text('Add banner'),
@@ -42,7 +43,8 @@ class AdminBannersScreen extends StatelessWidget {
             separatorBuilder: (context, index) => const SizedBox(height: 8),
             itemBuilder: (context, index) {
               final b = banners[index];
-              return Card(
+              return Container(
+                decoration: adminPanelDecoration(radius: 12),
                 child: ListTile(
                   leading: SizedBox(
                     width: 48,
@@ -66,6 +68,7 @@ class AdminBannersScreen extends StatelessWidget {
                         color: b.active ? Colors.green : Colors.grey,
                       ),
                       IconButton(
+                        tooltip: 'Edit',
                         icon: const Icon(Icons.edit_outlined),
                         onPressed: () {
                           Navigator.of(context).push(
@@ -74,6 +77,44 @@ class AdminBannersScreen extends StatelessWidget {
                                   AdminBannerFormScreen(banner: b),
                             ),
                           );
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Delete',
+                        icon: Icon(
+                          Icons.delete_outline,
+                          color: Colors.red.shade700,
+                        ),
+                        onPressed: () async {
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Delete banner?'),
+                              content: Text(
+                                'Remove “${b.title}”? This cannot be undone.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Cancel'),
+                                ),
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: Colors.red.shade700,
+                                  ),
+                                  child: const Text('Delete'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok == true) {
+                            await service.deleteBanner(b.id);
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Deleted “${b.title}”')),
+                            );
+                          }
                         },
                       ),
                     ],

@@ -5,8 +5,21 @@ import 'package:intl/intl.dart';
 import '../../models/product_model.dart';
 import '../../services/product_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/admin_page_scaffold.dart';
 
 enum _DateRangeFilter { all, lastWeek, lastMonth }
+
+enum _CaratFilter { all, ct24, ct22, ct18, silver }
+
+extension on _CaratFilter {
+  String get label => switch (this) {
+        _CaratFilter.all => 'All',
+        _CaratFilter.ct24 => '24ct',
+        _CaratFilter.ct22 => '22ct',
+        _CaratFilter.ct18 => '18ct',
+        _CaratFilter.silver => 'Silver',
+      };
+}
 
 enum _RateOp { any, eq, gt, gte, lt, lte }
 
@@ -44,8 +57,31 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
   final _dateFmt = DateFormat('dd MMM yyyy, hh:mm a');
 
   _DateRangeFilter _dateFilter = _DateRangeFilter.all;
+  _CaratFilter _caratFilter = _CaratFilter.all;
   _RateOp _rateOp = _RateOp.any;
   DateTimeRange? _customRange;
+  bool _filtersVisible = false;
+
+  bool get _hasActiveFilters {
+    final hasRate =
+        _rateOp != _RateOp.any && _rateValueCtrl.text.trim().isNotEmpty;
+    return _dateFilter != _DateRangeFilter.all ||
+        _caratFilter != _CaratFilter.all ||
+        _customRange != null ||
+        hasRate;
+  }
+
+  double _rateForCarat(MetalRates r, _CaratFilter carat) {
+    final g24 = r.gold24kPerGram > 0
+        ? r.gold24kPerGram
+        : r.gold22kPerGram * 24 / 22;
+    return switch (carat) {
+      _CaratFilter.all || _CaratFilter.ct24 => g24,
+      _CaratFilter.ct22 => r.gold22kPerGram,
+      _CaratFilter.ct18 => r.gold18kPerGram,
+      _CaratFilter.silver => r.silverPerGram,
+    };
+  }
 
   @override
   void dispose() {
@@ -93,10 +129,8 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
 
       if (_rateOp != _RateOp.any) {
         if (rateTarget == null) return true;
-        final g24 = entry.rates.gold24kPerGram > 0
-            ? entry.rates.gold24kPerGram
-            : entry.rates.gold22kPerGram * 24 / 22;
-        if (!_rateOp.matches(g24, rateTarget)) return false;
+        final value = _rateForCarat(entry.rates, _caratFilter);
+        if (!_rateOp.matches(value, rateTarget)) return false;
       }
 
       return true;
@@ -125,6 +159,7 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
   void _clearFilters() {
     setState(() {
       _dateFilter = _DateRangeFilter.all;
+      _caratFilter = _CaratFilter.all;
       _rateOp = _RateOp.any;
       _customRange = null;
       _rateValueCtrl.clear();
@@ -133,45 +168,44 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.cream,
-      appBar: AppBar(
-        title: const Text('Gold rate history'),
-        actions: [
+    return AdminPageScaffold(
+      title: 'Gold rate history',
+      actions: [
+        if (_filtersVisible || _hasActiveFilters)
           TextButton(
             onPressed: _clearFilters,
             child: const Text('Clear', style: TextStyle(color: Colors.white)),
           ),
-        ],
-      ),
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              AppColors.softGoldBg,
-              AppColors.cream,
-              AppColors.ivory,
-            ],
+        IconButton(
+          tooltip: _filtersVisible ? 'Hide filters' : 'Show filters',
+          onPressed: () => setState(() => _filtersVisible = !_filtersVisible),
+          icon: Badge(
+            isLabelVisible: _hasActiveFilters,
+            child: Icon(
+              _filtersVisible ? Icons.filter_alt : Icons.filter_alt_outlined,
+            ),
           ),
         ),
-        child: Column(
+      ],
+      body: Column(
           children: [
-            _FiltersBar(
-              dateFilter: _dateFilter,
-              rateOp: _rateOp,
-              rateValueCtrl: _rateValueCtrl,
-              customRange: _customRange,
-              onDateFilter: (v) => setState(() {
-                _dateFilter = v;
-                if (v != _DateRangeFilter.all) _customRange = null;
-              }),
-              onRateOp: (v) => setState(() => _rateOp = v),
-              onRateChanged: (_) => setState(() {}),
-              onPickDates: _pickCustomDates,
-              onClearCustomDates: () => setState(() => _customRange = null),
-            ),
+            if (_filtersVisible)
+              _FiltersBar(
+                dateFilter: _dateFilter,
+                caratFilter: _caratFilter,
+                rateOp: _rateOp,
+                rateValueCtrl: _rateValueCtrl,
+                customRange: _customRange,
+                onDateFilter: (v) => setState(() {
+                  _dateFilter = v;
+                  if (v != _DateRangeFilter.all) _customRange = null;
+                }),
+                onCaratFilter: (v) => setState(() => _caratFilter = v),
+                onRateOp: (v) => setState(() => _rateOp = v),
+                onRateChanged: (_) => setState(() {}),
+                onPickDates: _pickCustomDates,
+                onClearCustomDates: () => setState(() => _customRange = null),
+              ),
             Expanded(
               child: StreamBuilder<List<MetalRatesHistoryEntry>>(
                 stream: _service.watchRateHistory(limit: 200),
@@ -255,8 +289,10 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
                       final i = index - 1;
                       return _HistoryTile(
                         entry: history[i],
+                        caratFilter: _caratFilter,
                         isLatest: i == 0 &&
                             _dateFilter == _DateRangeFilter.all &&
+                            _caratFilter == _CaratFilter.all &&
                             _rateOp == _RateOp.any &&
                             _customRange == null,
                         currency: _currency,
@@ -269,7 +305,6 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
             ),
           ],
         ),
-      ),
     );
   }
 }
@@ -277,10 +312,12 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
 class _FiltersBar extends StatelessWidget {
   const _FiltersBar({
     required this.dateFilter,
+    required this.caratFilter,
     required this.rateOp,
     required this.rateValueCtrl,
     required this.customRange,
     required this.onDateFilter,
+    required this.onCaratFilter,
     required this.onRateOp,
     required this.onRateChanged,
     required this.onPickDates,
@@ -288,10 +325,12 @@ class _FiltersBar extends StatelessWidget {
   });
 
   final _DateRangeFilter dateFilter;
+  final _CaratFilter caratFilter;
   final _RateOp rateOp;
   final TextEditingController rateValueCtrl;
   final DateTimeRange? customRange;
   final ValueChanged<_DateRangeFilter> onDateFilter;
+  final ValueChanged<_CaratFilter> onCaratFilter;
   final ValueChanged<_RateOp> onRateOp;
   final ValueChanged<String> onRateChanged;
   final VoidCallback onPickDates;
@@ -303,6 +342,14 @@ class _FiltersBar extends StatelessWidget {
         ? null
         : '${DateFormat('dd MMM').format(customRange!.start)} – ${DateFormat('dd MMM yyyy').format(customRange!.end)}';
 
+    final rateLabel = switch (caratFilter) {
+      _CaratFilter.all => '24ct rate filter',
+      _CaratFilter.ct24 => '24ct rate filter',
+      _CaratFilter.ct22 => '22ct rate filter',
+      _CaratFilter.ct18 => '18ct rate filter',
+      _CaratFilter.silver => 'Silver rate filter',
+    };
+
     return Material(
       color: Colors.white.withValues(alpha: 0.92),
       elevation: 1,
@@ -311,6 +358,23 @@ class _FiltersBar extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            const Text(
+              'Carat',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _CaratFilter.values.map((c) {
+                return ChoiceChip(
+                  label: Text(c.label),
+                  selected: caratFilter == c,
+                  onSelected: (_) => onCaratFilter(c),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
             const Text(
               'Date',
               style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
@@ -352,9 +416,9 @@ class _FiltersBar extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            const Text(
-              '24ct rate filter',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+            Text(
+              rateLabel,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
             ),
             const SizedBox(height: 6),
             Row(
@@ -417,12 +481,14 @@ class _FiltersBar extends StatelessWidget {
 class _HistoryTile extends StatelessWidget {
   const _HistoryTile({
     required this.entry,
+    required this.caratFilter,
     required this.isLatest,
     required this.currency,
     required this.dateFmt,
   });
 
   final MetalRatesHistoryEntry entry;
+  final _CaratFilter caratFilter;
   final bool isLatest;
   final NumberFormat currency;
   final DateFormat dateFmt;
@@ -433,6 +499,26 @@ class _HistoryTile extends StatelessWidget {
     final g24 = r.gold24kPerGram > 0
         ? r.gold24kPerGram
         : r.gold22kPerGram * 24 / 22;
+
+    final chips = <Widget>[];
+    if (caratFilter == _CaratFilter.all || caratFilter == _CaratFilter.ct24) {
+      chips.add(_RateChip(label: '24ct', value: currency.format(g24)));
+    }
+    if (caratFilter == _CaratFilter.all || caratFilter == _CaratFilter.ct22) {
+      chips.add(
+        _RateChip(label: '22ct', value: currency.format(r.gold22kPerGram)),
+      );
+    }
+    if (caratFilter == _CaratFilter.all || caratFilter == _CaratFilter.ct18) {
+      chips.add(
+        _RateChip(label: '18ct', value: currency.format(r.gold18kPerGram)),
+      );
+    }
+    if (caratFilter == _CaratFilter.all || caratFilter == _CaratFilter.silver) {
+      chips.add(
+        _RateChip(label: 'Silver', value: currency.format(r.silverPerGram)),
+      );
+    }
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -484,21 +570,7 @@ class _HistoryTile extends StatelessWidget {
             Wrap(
               spacing: 10,
               runSpacing: 8,
-              children: [
-                _RateChip(label: '24ct', value: currency.format(g24)),
-                _RateChip(
-                  label: '22ct',
-                  value: currency.format(r.gold22kPerGram),
-                ),
-                _RateChip(
-                  label: '18ct',
-                  value: currency.format(r.gold18kPerGram),
-                ),
-                _RateChip(
-                  label: 'Silver',
-                  value: currency.format(r.silverPerGram),
-                ),
-              ],
+              children: chips,
             ),
           ],
         ),

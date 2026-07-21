@@ -6,6 +6,7 @@ import '../../controllers/auth_controller.dart';
 import '../../models/product_model.dart';
 import '../../services/product_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/admin_page_scaffold.dart';
 
 class AdminRatesScreen extends StatefulWidget {
   const AdminRatesScreen({super.key});
@@ -101,8 +102,8 @@ class _AdminRatesScreenState extends State<AdminRatesScreen> {
   Widget build(BuildContext context) {
     final fmt = DateFormat('dd MMM yyyy, hh:mm a');
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Live Gold & Silver Rates')),
+    return AdminPageScaffold(
+      title: 'Live Gold & Silver Rates',
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : SafeArea(
@@ -115,9 +116,20 @@ class _AdminRatesScreenState extends State<AdminRatesScreen> {
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         gradient: const LinearGradient(
-                          colors: [AppColors.deepGold, AppColors.richGold],
+                          colors: [
+                            Color(0xFF7A6210),
+                            AppColors.deepGold,
+                            AppColors.richGold,
+                          ],
                         ),
                         borderRadius: BorderRadius.circular(14),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.gold.withValues(alpha: 0.3),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
                       ),
                       child: const Column(
                         crossAxisAlignment: CrossAxisAlignment.start,

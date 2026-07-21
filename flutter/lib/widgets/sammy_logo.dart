@@ -156,7 +156,7 @@ class CatalogHeaderBar extends StatelessWidget {
           ),
           if (isAdmin)
             IconButton(
-              tooltip: 'Admin',
+              tooltip: 'Admin mode',
               onPressed: onAdmin,
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -167,9 +167,34 @@ class CatalogHeaderBar extends StatelessWidget {
               ),
             ),
           const SizedBox(width: 4),
-          const Expanded(
+          Expanded(
             child: Center(
-              child: LogoStyleWordmark(compact: true),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const LogoStyleWordmark(compact: true),
+                    if (isSignedIn &&
+                        (userName?.trim().isNotEmpty ?? false)) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Welcome, ${_shortName(userName!)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.95),
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.3,
+                          height: 1.0,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
           Column(
@@ -181,47 +206,38 @@ class CatalogHeaderBar extends StatelessWidget {
                 label: isSignedIn ? 'Sign out' : 'Sign in',
                 onTap: isSignedIn ? onLogout : onSignIn,
               ),
-              if (!isAdmin) ...[
-                _HeaderLink(label: 'Contact us', onTap: onContact),
-                _HeaderLink(label: 'About us', onTap: onAbout),
-                IconButton(
-                  tooltip: 'Cart',
-                  onPressed: onCart,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 36,
-                    minHeight: 26,
-                  ),
-                  icon: Badge(
-                    isLabelVisible: cartCount > 0,
-                    label: Text('$cartCount'),
-                    child: const Icon(
-                      Icons.shopping_cart_outlined,
-                      color: Colors.white,
-                      size: 22,
-                    ),
-                  ),
+              _HeaderLink(label: 'Contact us', onTap: onContact),
+              _HeaderLink(label: 'About us', onTap: onAbout),
+              IconButton(
+                tooltip: 'Cart',
+                onPressed: onCart,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(
+                  minWidth: 36,
+                  minHeight: 26,
                 ),
-              ] else
-                IconButton(
-                  tooltip: 'Admin panel',
-                  onPressed: onAdmin,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 36,
-                    minHeight: 26,
-                  ),
-                  icon: const Icon(
-                    Icons.dashboard_outlined,
+                icon: Badge(
+                  isLabelVisible: cartCount > 0,
+                  label: Text('$cartCount'),
+                  child: const Icon(
+                    Icons.shopping_cart_outlined,
                     color: Colors.white,
                     size: 22,
                   ),
                 ),
+              ),
             ],
           ),
         ],
       ),
     );
+  }
+
+  static String _shortName(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return trimmed;
+    final first = trimmed.split(RegExp(r'\s+')).first;
+    return first.length > 14 ? '${first.substring(0, 14)}…' : first;
   }
 }
 

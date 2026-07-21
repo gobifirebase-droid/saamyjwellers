@@ -5,8 +5,11 @@ import 'package:intl/intl.dart';
 
 import '../../models/product_model.dart';
 import '../../services/product_service.dart';
+import '../../theme/app_theme.dart';
 import '../../utils/image_picker_helper.dart';
+import '../../widgets/admin_page_scaffold.dart';
 import '../../widgets/product_image.dart';
+import 'product_image_crop_screen.dart';
 
 class AdminProductFormScreen extends StatefulWidget {
   const AdminProductFormScreen({super.key, this.product});
@@ -30,14 +33,31 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
 
   String _category = ProductService.adminCategories.first;
   String _forAudience = ProductAudience.both.code;
+  String _bannerType = ProductBannerType.normal;
   String _metal = 'Gold';
-  String _purity = '22K';
+  String _purity = ProductPurity.hallmark916;
   String _imageUrl = '';
+  String _fullImageUrl = '';
   Uint8List? _pendingBytes;
+  Uint8List? _fullImageBytes;
+  ImageUploadMode? _imageMode;
+  bool _processingImage = false;
+  String _processingLabel = 'Preparing photo…';
   bool _saving = false;
+  String _progressTitle = '';
+  bool _progressDialogOpen = false;
+  final ValueNotifier<String> _progressTitleNotifier = ValueNotifier<String>('');
+  final ValueNotifier<String> _progressSubtitleNotifier =
+      ValueNotifier<String>('');
   bool _autoPrice = true;
+  double _liveRatePerGram = 0;
 
   bool get _isEdit => widget.product != null;
+
+  bool get _isCoinCategory =>
+      ProductService.categoriesMatch(_category, 'Coins');
+
+  String get _caratFromPurity => ProductPurity.caratFor(_purity);
 
   @override
   void initState() {
@@ -51,23 +71,40 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
       _discountCtrl.text = p.discountPercent.toString();
       _makingCtrl.text = p.makingCharges.toStringAsFixed(0);
       _priceCtrl.text = p.price.toStringAsFixed(0);
-      _category = p.category;
+      _category = ProductService.normalizeCategory(p.category);
       _forAudience = ProductAudience.fromCode(p.forAudience).code;
+      _bannerType = ProductBannerType.normalize(p.bannerType);
       _metal = p.metal;
-      _purity = p.purity;
+      _purity = ProductService.normalizePurity(p.purity, fallbackCarat: p.carat);
       _imageUrl = p.imageUrl;
+      _fullImageUrl = p.fullImageUrl;
       _autoPrice = false;
     } else {
-      _wastageCtrl.text = '8';
+      _wastageCtrl.text = '12';
       _discountCtrl.text = '0';
-      _makingCtrl.text = '500';
-      _codeCtrl.text =
-          'SJ-${DateTime.now().millisecondsSinceEpoch % 100000}';
+      _makingCtrl.text = '1000';
+      _purity = ProductPurity.hallmark916;
+      _codeCtrl.text = 'Generating…';
+      _loadUniqueProductCode();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _recalcPrice());
+  }
+
+  Future<void> _loadUniqueProductCode() async {
+    try {
+      final code = await _service.peekNextProductCode();
+      if (!mounted || _isEdit) return;
+      setState(() => _codeCtrl.text = code);
+    } catch (_) {
+      if (!mounted || _isEdit) return;
+      setState(() => _codeCtrl.text = ProductService.formatProductCode(1));
     }
   }
 
   @override
   void dispose() {
+    _progressTitleNotifier.dispose();
+    _progressSubtitleNotifier.dispose();
     _codeCtrl.dispose();
     _descCtrl.dispose();
     _weightCtrl.dispose();
@@ -78,48 +115,332 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     super.dispose();
   }
 
+  Future<void> _yieldForUi() async {
+    await WidgetsBinding.instance.endOfFrame;
+    await Future<void>.delayed(const Duration(milliseconds: 16));
+  }
+
+  void _showProgress({
+    required String title,
+    required String subtitle,
+    bool allowCancel = false,
+  }) {
+    _progressTitle = title;
+    _progressTitleNotifier.value = title;
+    _progressSubtitleNotifier.value = subtitle;
+    if (_progressDialogOpen) return;
+    _progressDialogOpen = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      useRootNavigator: true,
+      builder: (ctx) {
+        return PopScope(
+          canPop: false,
+          child: AlertDialog(
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 8),
+                const CircularProgressIndicator(),
+                const SizedBox(height: 20),
+                ValueListenableBuilder<String>(
+                  valueListenable: _progressTitleNotifier,
+                  builder: (_, title, child) => Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ValueListenableBuilder<String>(
+                  valueListenable: _progressSubtitleNotifier,
+                  builder: (_, subtitle, child) => Text(
+                    subtitle,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+            actions: allowCancel
+                ? [
+                    TextButton(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        _cancelEnhance();
+                      },
+                      child: const Text('Cancel'),
+                    ),
+                  ]
+                : null,
+          ),
+        );
+      },
+    ).whenComplete(() => _progressDialogOpen = false);
+  }
+
+  void _updateProgress({String? title, String? subtitle}) {
+    if (title != null) {
+      _progressTitle = title;
+      _progressTitleNotifier.value = title;
+    }
+    if (subtitle != null) {
+      _progressSubtitleNotifier.value = subtitle;
+    }
+  }
+
+  void _dismissProgress() {
+    if (!_progressDialogOpen || !mounted) return;
+    Navigator.of(context, rootNavigator: true).pop();
+  }
+
   Future<void> _pickImage() async {
-    final bytes = await pickImageBytes(context);
-    if (bytes == null) return;
-    setState(() => _pendingBytes = bytes);
+    try {
+      final raw = await pickImageBytes(context);
+      if (raw == null || !mounted) return;
+
+      final mode = await chooseImageUploadMode(context);
+      if (mode == null || !mounted) return;
+
+      final isEnhance = mode == ImageUploadMode.enhance;
+      _enhanceCancelled = false;
+      setState(() {
+        _processingImage = true;
+        _processingLabel =
+            isEnhance ? 'Enhance in progress…' : 'Normal mode in progress…';
+      });
+
+      await _yieldForUi();
+      if (!mounted || _enhanceCancelled) return;
+
+      _showProgress(
+        title: isEnhance ? 'Enhance in progress…' : 'Normal mode in progress…',
+        subtitle: isEnhance
+            ? 'Resizing jewel to fit the product box (no trimming). Compress only if needed…'
+            : 'Resizing and compressing your photo. Please wait.',
+        allowCancel: isEnhance,
+      );
+      await _yieldForUi();
+      if (!mounted || _enhanceCancelled) return;
+
+      final processed = await processProductImage(
+        raw,
+        mode,
+        fullLength: ProductService.isFullLengthCategory(_category),
+      );
+      if (mounted) _dismissProgress();
+      if (!mounted || _enhanceCancelled) {
+        setState(() => _processingImage = false);
+        return;
+      }
+      setState(() {
+        _pendingBytes = processed;
+        _fullImageBytes = null;
+        _imageMode = mode;
+        _processingImage = false;
+      });
+
+      await _openCropper();
+    } on EnhanceCancelledException {
+      if (!mounted) return;
+      _dismissProgress();
+      setState(() => _processingImage = false);
+    } on UnsupportedImageFormatException catch (e) {
+      if (!mounted) return;
+      _dismissProgress();
+      setState(() => _processingImage = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _dismissProgress();
+      setState(() => _processingImage = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+    }
+  }
+
+  bool _enhanceCancelled = false;
+
+  void _cancelEnhance() {
+    _enhanceCancelled = true;
+    _dismissProgress();
+    if (!mounted) return;
+    setState(() => _processingImage = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Enhance cancelled')),
+    );
+  }
+
+  Future<void> _openCropper() async {
+    final source = _pendingBytes;
+    if (source == null || !mounted) return;
+
+    final fullBeforeCrop = Uint8List.fromList(source);
+
+    final cropped = await openProductImageCropper(
+      context,
+      imageBytes: source,
+      aspectRatio: ProductService.imageBoxAspectRatio(_category),
+    );
+    if (!mounted || cropped == null) return;
+
+    setState(() {
+      _processingImage = true;
+      _processingLabel = 'Preparing catalog photo…';
+    });
+    _showProgress(
+      title: 'Preparing images…',
+      subtitle: 'Compressing catalog photo for upload.',
+    );
+    await _yieldForUi();
+
+    try {
+      final ready = await compressForFirestore(cropped);
+      if (!mounted) return;
+      _updateProgress(
+        title: 'Preparing full photo…',
+        subtitle: 'Compressing hover / full-view image.',
+      );
+      await _yieldForUi();
+      final fullReady = await compressFullPreviewForFirestore(fullBeforeCrop);
+      if (!mounted) return;
+      _dismissProgress();
+      setState(() {
+        _pendingBytes = ready;
+        _fullImageBytes = fullReady;
+        _processingImage = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Image ready for save')),
+      );
+    } catch (e) {
+      _dismissProgress();
+      if (!mounted) return;
+      setState(() {
+        _fullImageBytes = fullBeforeCrop;
+        _pendingBytes = cropped;
+        _processingImage = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+    }
   }
 
   Future<void> _recalcPrice() async {
-    if (!_autoPrice) return;
     final weight = double.tryParse(_weightCtrl.text) ?? 0;
     final wastage = double.tryParse(_wastageCtrl.text) ?? 0;
     final making = double.tryParse(_makingCtrl.text) ?? 0;
     final rates = await _service.getRates();
+    final rate = rates.rateFor(
+      metal: _metal,
+      carat: _caratFromPurity,
+      purity: _purity,
+    );
     final price = rates.estimatePrice(
       weightGrams: weight,
       wastagePercent: wastage,
       metal: _metal,
+      carat: _caratFromPurity,
       purity: _purity,
       makingCharges: making,
     );
     if (!mounted) return;
-    setState(() => _priceCtrl.text = price.toStringAsFixed(0));
+    setState(() {
+      _liveRatePerGram = rate;
+      if (_autoPrice) {
+        _priceCtrl.text = price.toStringAsFixed(0);
+      }
+    });
   }
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _saving = true);
+    _showProgress(
+      title: 'Saving product…',
+      subtitle: 'Preparing product details.',
+    );
+    await _yieldForUi();
+
     try {
       var imageUrl = _imageUrl;
-      if (_pendingBytes != null) {
+      var fullImageUrl = _fullImageUrl;
+      final hasNewCatalog = _pendingBytes != null;
+      final hasNewFull = _fullImageBytes != null;
+
+      if (hasNewCatalog) {
+        _updateProgress(
+          title: 'Uploading catalog image…',
+          subtitle: 'Encoding and storing the product card photo.',
+        );
+        await _yieldForUi();
+        final bytes = await compressForFirestore(_pendingBytes!);
+        _updateProgress(
+          title: 'Uploading catalog image…',
+          subtitle: 'Writing catalog photo…',
+        );
+        await _yieldForUi();
         imageUrl = await uploadPickedImage(
-              bytes: _pendingBytes!,
+              bytes: bytes,
               folder: 'products',
             ) ??
             imageUrl;
       }
 
+      if (hasNewFull) {
+        _updateProgress(
+          title: 'Uploading full image…',
+          subtitle: 'Encoding and storing the hover / full photo.',
+        );
+        await _yieldForUi();
+        final fullBytes = await compressFullPreviewForFirestore(_fullImageBytes!);
+        _updateProgress(
+          title: 'Uploading full image…',
+          subtitle: 'Writing full photo…',
+        );
+        await _yieldForUi();
+        fullImageUrl = await uploadPickedImage(
+              bytes: fullBytes,
+              folder: 'products',
+            ) ??
+            fullImageUrl;
+      } else if (hasNewCatalog && fullImageUrl.trim().isEmpty) {
+        fullImageUrl = imageUrl;
+      }
+
+      _updateProgress(
+        title: _isEdit ? 'Updating product…' : 'Saving product…',
+        subtitle: 'Writing product to the catalog.',
+      );
+      await _yieldForUi();
+
       final product = ProductModel(
         id: widget.product?.id ?? '',
         productCode: _codeCtrl.text.trim(),
         description: _descCtrl.text.trim(),
-        category: _category,
+        category: ProductService.normalizeCategory(_category),
         forAudience: _forAudience,
         price: double.parse(_priceCtrl.text),
         weightGrams: double.parse(_weightCtrl.text),
@@ -128,8 +449,12 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
         makingCharges: double.parse(_makingCtrl.text),
         metal: _metal,
         purity: _purity,
+        carat: _caratFromPurity,
         imageUrl: imageUrl,
+        fullImageUrl: fullImageUrl,
         imageEmoji: widget.product?.imageEmoji ?? '💎',
+        bannerType: _bannerType,
+        hoverLikePreview: widget.product?.hoverLikePreview ?? false,
       );
 
       if (_isEdit) {
@@ -138,17 +463,22 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
         await _service.createProduct(product);
       }
 
+      _dismissProgress();
       if (!mounted) return;
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(true);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(_isEdit ? 'Product updated' : 'Product added'),
         ),
       );
     } catch (e) {
+      _dismissProgress();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: Colors.red.shade700,
+        ),
       );
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -184,39 +514,304 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
   Widget build(BuildContext context) {
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_isEdit ? 'Edit product' : 'Add product'),
-        actions: [
-          if (_isEdit)
-            IconButton(
-              onPressed: _delete,
-              icon: const Icon(Icons.delete_outline),
-            ),
-        ],
-      ),
+    return AdminPageScaffold(
+      title: _isEdit ? 'Edit product' : 'Add product',
+      actions: [
+        if (_isEdit)
+          IconButton(
+            onPressed: _delete,
+            icon: const Icon(Icons.delete_outline),
+          ),
+      ],
       body: SafeArea(
         child: Form(
           key: _formKey,
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              AspectRatio(
-                aspectRatio: 16 / 10,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: _pendingBytes != null
-                      ? Image.memory(_pendingBytes!, fit: BoxFit.cover)
-                      : ProductImage(imageUrl: _imageUrl),
+              // Category first — drives catalog image box size (necklace/chain = tall).
+              DropdownButtonFormField<String>(
+                key: ValueKey('category-$_category'),
+                value: ProductService.adminCategories.contains(_category)
+                    ? _category
+                    : ProductService.adminCategories.first,
+                decoration: const InputDecoration(
+                  labelText: 'Category',
+                  helperText:
+                      'Necklaces, Chains & Antique Haram use a tall catalog image box',
+                ),
+                items: ProductService.adminCategories
+                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() {
+                    _category = v;
+                    if (ProductService.categoriesMatch(v, 'Coins')) {
+                      _purity = ProductPurity.pure24And916;
+                      _forAudience = ProductAudience.both.code;
+                      _wastageCtrl.text = '0';
+                      _makingCtrl.text = '1000';
+                    } else if (ProductService.categoriesMatch(v, 'Rings')) {
+                      _purity = ProductPurity.hallmark916;
+                    } else if (ProductService.categoriesMatch(
+                      v,
+                      'Antique Haram',
+                    )) {
+                      _purity = ProductPurity.hallmark916;
+                      _forAudience = ProductAudience.women.code;
+                      _wastageCtrl.text = '9';
+                      _makingCtrl.text = '1000';
+                      _weightCtrl.text = '80';
+                    }
+                  });
+                  _recalcPrice();
+                },
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Product image (catalog preview)',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                ProductService.isFullLengthCategory(_category)
+                    ? 'Tall box — same as Necklaces / Chains / Antique Haram in the shop catalog'
+                    : 'Wide box — same as Rings, Earrings, etc. in the shop catalog',
+                style: const TextStyle(color: Colors.black54, fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              // Explicit layout choice on the upload section
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Standard'),
+                    selected: !ProductService.isFullLengthCategory(_category),
+                    onSelected: (_) {
+                      if (ProductService.isFullLengthCategory(_category)) {
+                        setState(() => _category = 'Rings');
+                      }
+                    },
+                  ),
+                  ChoiceChip(
+                    label: const Text('Necklace'),
+                    selected:
+                        ProductService.categoriesMatch(_category, 'Necklaces'),
+                    onSelected: (_) {
+                      setState(() => _category = 'Necklaces');
+                    },
+                  ),
+                  ChoiceChip(
+                    label: const Text('Chain'),
+                    selected:
+                        ProductService.categoriesMatch(_category, 'Chains'),
+                    onSelected: (_) {
+                      setState(() => _category = 'Chains');
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              // Matches catalog product card image frame
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  child: AspectRatio(
+                    aspectRatio: ProductService.imageBoxAspectRatio(_category),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Colors.white,
+                            AppColors.champagne.withValues(alpha: 0.65),
+                          ],
+                        ),
+                        border: Border.all(color: AppColors.gold, width: 1.3),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.gold.withValues(alpha: 0.28),
+                            blurRadius: 14,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ColoredBox(
+                              color:
+                                  AppColors.softGoldBg.withValues(alpha: 0.55),
+                              child: _pendingBytes != null
+                                  ? Image.memory(
+                                      _pendingBytes!,
+                                      fit: ProductService.isFullLengthCategory(
+                                              _category)
+                                          ? BoxFit.contain
+                                          : BoxFit.cover,
+                                    )
+                                  : ProductImage(
+                                      imageUrl: _imageUrl,
+                                      fit: ProductService.isFullLengthCategory(
+                                              _category)
+                                          ? BoxFit.contain
+                                          : BoxFit.cover,
+                                      borderRadius: 0,
+                                    ),
+                            ),
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              child: Container(
+                                height: 4,
+                                decoration: const BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [
+                                      AppColors.deepGold,
+                                      AppColors.lightGold,
+                                      AppColors.deepGold,
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              top: 10,
+                              left: 10,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(
+                                    colors: [
+                                      AppColors.deepGold,
+                                      AppColors.richGold,
+                                    ],
+                                  ),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Text(
+                                  _category,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (_processingImage)
+                              ColoredBox(
+                                color: Colors.black54,
+                                child: Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const CircularProgressIndicator(
+                                        color: Colors.white,
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        _processingLabel,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.95),
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            if (!_processingImage &&
+                                (_pendingBytes != null ||
+                                    _imageUrl.trim().isNotEmpty))
+                              Positioned(
+                                right: 8,
+                                bottom: 8,
+                                child: Material(
+                                  color: Colors.black.withValues(alpha: 0.72),
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: InkWell(
+                                    onTap: _pendingBytes == null
+                                        ? null
+                                        : _openCropper,
+                                    borderRadius: BorderRadius.circular(20),
+                                    child: const Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.crop_free,
+                                            size: 16,
+                                            color: Colors.white,
+                                          ),
+                                          SizedBox(width: 6),
+                                          Text(
+                                            'Crop / Move',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
+              if (_imageMode != null && _pendingBytes != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _imageMode == ImageUploadMode.enhance
+                      ? (ProductService.isFullLengthCategory(_category)
+                          ? 'Enhance mode — tall fit for necklace/chain, compressed if needed'
+                          : 'Enhance mode — sharper, square fit, compressed if needed')
+                      : 'Normal upload — original look, light compress',
+                  style: const TextStyle(color: Colors.black54, fontSize: 12),
+                ),
+              ],
+              if (_pendingBytes != null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _processingImage ? null : _openCropper,
+                  icon: const Icon(Icons.crop),
+                  label: Text(
+                    ProductService.isFullLengthCategory(_category)
+                        ? 'Adjust crop to match tall catalog box'
+                        : 'Adjust crop / move image in box',
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               if (isMobileDevice)
                 Row(
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: _pickImage,
+                        onPressed: _processingImage ? null : _pickImage,
                         icon: const Icon(Icons.photo_library_outlined),
                         label: const Text('Gallery'),
                       ),
@@ -224,7 +819,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: ElevatedButton.icon(
-                        onPressed: _pickImage,
+                        onPressed: _processingImage ? null : _pickImage,
                         icon: const Icon(Icons.add_photo_alternate_outlined),
                         label: const Text('Add image'),
                         style: ElevatedButton.styleFrom(
@@ -236,55 +831,87 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                 )
               else
                 ElevatedButton.icon(
-                  onPressed: _pickImage,
+                  onPressed: _processingImage ? null : _pickImage,
                   icon: const Icon(Icons.folder_open_outlined),
                   label: const Text('Choose image from folders'),
                 ),
               const SizedBox(height: 6),
               Text(
-                isMobileDevice
-                    ? 'On phone: pick from gallery or camera'
-                    : 'On laptop: browse folders and select an image file',
+                ProductService.isFullLengthCategory(_category)
+                    ? 'Select Necklace or Chain above, then upload — preview matches the catalog card'
+                    : 'Upload a photo — preview matches how it appears in the shop catalog',
                 style: const TextStyle(color: Colors.black54, fontSize: 12),
               ),
               const SizedBox(height: 16),
               TextFormField(
                 controller: _codeCtrl,
-                decoration: const InputDecoration(
+                readOnly: true,
+                enableInteractiveSelection: true,
+                decoration: InputDecoration(
                   labelText: 'Product ID',
-                  hintText: 'e.g. SJ-1001',
+                  helperText: _isEdit
+                      ? 'Unique ID — cannot be changed'
+                      : 'Auto-generated on save (SJ-000001 … SJ-999999)',
+                  filled: true,
+                  fillColor: Colors.black.withValues(alpha: 0.04),
+                  suffixIcon: const Icon(Icons.lock_outline, size: 18),
                 ),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Required' : null,
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _category,
-                decoration: const InputDecoration(labelText: 'Category'),
-                items: ProductService.adminCategories
-                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) setState(() => _category = v);
+                validator: (v) {
+                  if (v == null ||
+                      v.trim().isEmpty ||
+                      v.trim() == 'Generating…') {
+                    return 'Product ID not ready';
+                  }
+                  return null;
                 },
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _forAudience,
-                decoration: const InputDecoration(
-                  labelText: 'For',
-                  helperText: 'M = Men, W = Women, B = Both',
+              if (!_isCoinCategory) ...[
+                DropdownButtonFormField<String>(
+                  key: ValueKey('for-$_forAudience'),
+                  value: ProductAudience.values
+                          .map((a) => a.code)
+                          .contains(_forAudience)
+                      ? _forAudience
+                      : ProductAudience.both.code,
+                  decoration: const InputDecoration(
+                    labelText: 'For (optional)',
+                    helperText: 'M = Men, W = Women, B = Both, K = Kids',
+                  ),
+                  items: ProductAudience.values
+                      .map(
+                        (a) => DropdownMenuItem(
+                          value: a.code,
+                          child: Text('${a.label} (${a.code})'),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _forAudience = v);
+                  },
                 ),
-                items: ProductAudience.values
+                const SizedBox(height: 12),
+              ],
+              DropdownButtonFormField<String>(
+                key: ValueKey('banner-$_bannerType'),
+                value: ProductBannerType.productChoices.contains(_bannerType)
+                    ? _bannerType
+                    : ProductBannerType.normal,
+                decoration: const InputDecoration(
+                  labelText: 'Banner type',
+                  helperText:
+                      'Normal = catalog only. Other types open from home banners.',
+                ),
+                items: ProductBannerType.productChoices
                     .map(
-                      (a) => DropdownMenuItem(
-                        value: a.code,
-                        child: Text('${a.label} (${a.code})'),
+                      (t) => DropdownMenuItem(
+                        value: t,
+                        child: Text(t),
                       ),
                     )
                     .toList(),
                 onChanged: (v) {
-                  if (v != null) setState(() => _forAudience = v);
+                  if (v != null) setState(() => _bannerType = v);
                 },
               ),
               const SizedBox(height: 12),
@@ -369,49 +996,117 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _metal,
-                      decoration: const InputDecoration(labelText: 'Metal'),
-                      items: const [
-                        DropdownMenuItem(value: 'Gold', child: Text('Gold')),
-                        DropdownMenuItem(
-                          value: 'Silver',
-                          child: Text('Silver'),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v == null) return;
-                        setState(() => _metal = v);
-                        _recalcPrice();
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _purity,
-                      decoration: const InputDecoration(labelText: 'Purity'),
-                      items: const [
-                        DropdownMenuItem(value: '22K', child: Text('22K')),
-                        DropdownMenuItem(value: '18K', child: Text('18K')),
-                        DropdownMenuItem(value: '925', child: Text('925')),
-                      ],
-                      onChanged: (v) {
-                        if (v == null) return;
-                        setState(() => _purity = v);
-                        _recalcPrice();
-                      },
-                    ),
+              DropdownButtonFormField<String>(
+                key: ValueKey('metal-$_metal'),
+                isExpanded: true,
+                value: (_metal == 'Gold' || _metal == 'Silver')
+                    ? _metal
+                    : 'Gold',
+                decoration: const InputDecoration(labelText: 'Metal'),
+                items: const [
+                  DropdownMenuItem(value: 'Gold', child: Text('Gold')),
+                  DropdownMenuItem(
+                    value: 'Silver',
+                    child: Text('Silver'),
                   ),
                 ],
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() => _metal = v);
+                  _recalcPrice();
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                key: ValueKey('purity-$_purity'),
+                isExpanded: true,
+                value: ProductService.purityOptions.contains(_purity)
+                    ? _purity
+                    : ProductPurity.hallmark916,
+                decoration: const InputDecoration(
+                  labelText: 'Purity',
+                  helperMaxLines: 2,
+                  helperText:
+                      'Coins → both · Rings → 916 22ct Hallmark',
+                ),
+                selectedItemBuilder: (context) {
+                  return ProductService.purityOptions
+                      .map(
+                        (p) => Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            ProductPurity.displayLabel(p),
+                            maxLines: 2,
+                            softWrap: true,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13, height: 1.25),
+                          ),
+                        ),
+                      )
+                      .toList();
+                },
+                items: ProductService.purityOptions
+                    .map(
+                      (p) => DropdownMenuItem(
+                        value: p,
+                        child: Text(
+                          ProductPurity.displayLabel(p),
+                          softWrap: true,
+                          style: const TextStyle(fontSize: 13, height: 1.3),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() => _purity = v);
+                  _recalcPrice();
+                },
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.softGoldBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppColors.gold.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Live rate for ${ProductPurity.shortLabel(_purity)}'
+                      '${_metal.toLowerCase() == 'silver' ? ' (silver)' : ''}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.deepGold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _liveRatePerGram > 0
+                          ? '₹ ${_liveRatePerGram.toStringAsFixed(0)} / gram'
+                          : 'Loading rate…',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Total uses: (rate × weight) + wastage% + making',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.black.withValues(alpha: 0.55),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 12),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Auto price from live rate formula'),
+                title: const Text('Auto price from live rate + purity'),
                 subtitle: const Text(
                   '(rate × wt) + wastage% of (rate × wt) + making',
                 ),
@@ -426,7 +1121,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                 enabled: !_autoPrice,
                 keyboardType: TextInputType.number,
                 decoration: InputDecoration(
-                  labelText: 'Price (${currency.currencySymbol})',
+                  labelText: 'Total price (${currency.currencySymbol})',
                 ),
                 validator: (v) {
                   final n = double.tryParse(v ?? '');
@@ -442,12 +1137,29 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
               ),
               const SizedBox(height: 24),
               ElevatedButton(
-                onPressed: _saving ? null : _save,
+                onPressed: _saving || _processingImage ? null : _save,
                 child: _saving
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                    ? Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Flexible(
+                            child: Text(
+                              _progressTitle.isEmpty
+                                  ? 'Saving…'
+                                  : _progressTitle,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       )
                     : Text(_isEdit ? 'Update product' : 'Save product'),
               ),

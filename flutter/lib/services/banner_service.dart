@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/banner_model.dart';
+import '../models/product_model.dart';
 
 class BannerService {
   BannerService({FirebaseFirestore? firestore})
@@ -49,16 +50,50 @@ class BannerService {
 
   Future<void> seedIfEmpty() async {
     final existing = await _db.collection(_banners).limit(1).get();
-    if (existing.docs.isNotEmpty) return;
-
-    final batch = _db.batch();
-    for (final banner in _seedBanners) {
-      batch.set(_db.collection(_banners).doc(), banner.toMap());
+    if (existing.docs.isEmpty) {
+      final batch = _db.batch();
+      for (final banner in _seedBanners) {
+        batch.set(_db.collection(_banners).doc(), banner.toMap());
+      }
+      await batch.commit();
+      return;
     }
-    await batch.commit();
+    await _ensureBestSellersBanner();
+  }
+
+  /// Existing shops may not have a Best Sellers banner yet.
+  Future<void> _ensureBestSellersBanner() async {
+    final snap = await _db.collection(_banners).get();
+    for (final doc in snap.docs) {
+      final type = ProductBannerType.normalize(
+        doc.data()['type'] as String?,
+        fallback: '',
+      );
+      if (type == ProductBannerType.bestSellers) return;
+    }
+    await createBanner(
+      const BannerModel(
+        id: '',
+        title: 'Best Sellers',
+        subtitle: 'Customer favourites from Saamy Jewellers',
+        type: 'Best Sellers',
+        emoji: '⭐',
+        colorHex: '#6B1E2A',
+        sortOrder: 0,
+      ),
+    );
   }
 
   static const _seedBanners = [
+    BannerModel(
+      id: '',
+      title: 'Best Sellers',
+      subtitle: 'Customer favourites from Saamy Jewellers',
+      type: 'Best Sellers',
+      emoji: '⭐',
+      colorHex: '#6B1E2A',
+      sortOrder: 1,
+    ),
     BannerModel(
       id: '',
       title: 'Trending Products',
@@ -66,7 +101,7 @@ class BannerService {
       type: 'Trending Products',
       emoji: '🔥',
       colorHex: '#6B1E2A',
-      sortOrder: 1,
+      sortOrder: 2,
     ),
     BannerModel(
       id: '',
@@ -75,7 +110,7 @@ class BannerService {
       type: 'Lightweight Models',
       emoji: '🪶',
       colorHex: '#8B4513',
-      sortOrder: 2,
+      sortOrder: 3,
     ),
     BannerModel(
       id: '',
@@ -84,7 +119,7 @@ class BannerService {
       type: 'Festival Offers',
       emoji: '🎉',
       colorHex: '#4A1219',
-      sortOrder: 3,
+      sortOrder: 4,
     ),
   ];
 }

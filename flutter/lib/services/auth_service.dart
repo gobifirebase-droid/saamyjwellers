@@ -193,6 +193,10 @@ class AuthService {
     await _db.collection(_users).doc(userId).update({'isAdmin': isAdmin});
   }
 
+  Future<void> deleteUser(String userId) async {
+    await _db.collection(_users).doc(userId).delete();
+  }
+
   Future<UserModel?> getCurrentUser() async {
     final prefs = await SharedPreferences.getInstance();
     final id = prefs.getString(_sessionUserId);

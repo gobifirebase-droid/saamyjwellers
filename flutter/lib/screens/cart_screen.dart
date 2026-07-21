@@ -5,7 +5,9 @@ import 'package:provider/provider.dart';
 
 import '../controllers/auth_controller.dart';
 import '../controllers/cart_controller.dart';
+import '../models/shop_settings.dart';
 import '../services/order_service.dart';
+import '../services/product_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/auth_gate.dart';
 import '../widgets/product_image.dart';
@@ -22,8 +24,96 @@ class CartScreen extends StatefulWidget {
 class _CartScreenState extends State<CartScreen> {
   bool _buying = false;
   final _orderService = OrderService();
+  final _productService = ProductService();
 
-  Future<void> _buyNow() async {
+  Future<_CheckoutDetails?> _askDeliveryDetails(String defaultMobile) async {
+    return showDialog<_CheckoutDetails>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => _CheckoutDetailsDialog(defaultMobile: defaultMobile),
+    );
+  }
+
+  Future<_InterestDetails?> _askInterestDetails({
+    String defaultName = '',
+    String defaultMobile = '',
+  }) async {
+    return showDialog<_InterestDetails>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => _InterestDetailsDialog(
+        defaultName: defaultName,
+        defaultMobile: defaultMobile,
+      ),
+    );
+  }
+
+  Future<void> _showInterestThanks() async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Thank you',
+          style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
+        ),
+        content: const Text(
+          'Thanks for your interest — our sales team will contact you shortly.',
+          style: TextStyle(height: 1.4),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.deepGold,
+            ),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _submitInterest() async {
+    final cart = context.read<CartController>();
+    if (cart.items.isEmpty) return;
+
+    final user = context.read<AuthController>().user;
+    final details = await _askInterestDetails(
+      defaultName: user?.name ?? '',
+      defaultMobile: user?.contact ?? '',
+    );
+    if (details == null || !mounted) return;
+
+    setState(() => _buying = true);
+    try {
+      await _orderService.submitInterest(
+        customerName: details.name,
+        mobileNumber: details.mobile,
+        city: details.city,
+        email: details.email,
+        notes: details.notes,
+        items: cart.items,
+        userId: user?.id,
+        username: user?.username,
+      );
+      cart.clear();
+      if (!mounted) return;
+      await _showInterestThanks();
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    } finally {
+      if (mounted) setState(() => _buying = false);
+    }
+  }
+
+  Future<void> _placeOrder() async {
     final cart = context.read<CartController>();
 
     if (cart.items.isEmpty) return;
@@ -31,7 +121,7 @@ class _CartScreenState extends State<CartScreen> {
     final ok = await ensureLoggedInForOrder(context);
     if (!ok || !mounted) return;
 
-    final user = context.read<AuthController>().user;
+    var user = context.read<AuthController>().user;
     if (user == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please sign in to place your order.')),
@@ -41,20 +131,29 @@ class _CartScreenState extends State<CartScreen> {
           builder: (_) => const LoginScreen(popOnSuccess: true),
         ),
       );
-      return;
+      if (!mounted) return;
+      user = context.read<AuthController>().user;
+      if (user == null) return;
     }
+
+    final delivery = await _askDeliveryDetails(user.contact);
+    if (delivery == null || !mounted) return;
 
     setState(() => _buying = true);
     try {
-      final orderId = await _orderService.placeOrder(
+      final order = await _orderService.placeOrder(
         user: user,
         items: cart.items,
+        deliveryAddress: delivery.address,
+        mobileNumber: delivery.mobile,
+        city: delivery.city,
+        pincode: delivery.pincode,
       );
       cart.clear();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => OrderSuccessScreen(orderId: orderId),
+          builder: (_) => OrderSuccessScreen(order: order),
         ),
       );
     } catch (e) {
@@ -64,6 +163,14 @@ class _CartScreenState extends State<CartScreen> {
       );
     } finally {
       if (mounted) setState(() => _buying = false);
+    }
+  }
+
+  Future<void> _onPrimaryAction(bool onlineMode) async {
+    if (onlineMode) {
+      await _placeOrder();
+    } else {
+      await _submitInterest();
     }
   }
 
@@ -133,8 +240,39 @@ class _CartScreenState extends State<CartScreen> {
                   ],
                 ),
               )
-            : Column(
+            : StreamBuilder<ShopSettings>(
+                stream: _productService.watchShopSettings(),
+                builder: (context, settingsSnap) {
+                  final online = settingsSnap.data?.onlineMode ?? true;
+                  return Column(
                 children: [
+                  if (!online)
+                    Material(
+                      color: AppColors.softGoldBg,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.info_outline,
+                              color: AppColors.deepGold,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Online ordering is paused. Share your details and our sales team will contact you.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.black.withValues(alpha: 0.7),
+                                  height: 1.3,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   Expanded(
                     child: ListView.separated(
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
@@ -316,7 +454,9 @@ class _CartScreenState extends State<CartScreen> {
                           SizedBox(
                             width: double.infinity,
                             child: ElevatedButton(
-                              onPressed: _buying ? null : _buyNow,
+                              onPressed: _buying
+                                  ? null
+                                  : () => _onPrimaryAction(online),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: Colors.white,
                                 foregroundColor: AppColors.deepGold,
@@ -331,7 +471,7 @@ class _CartScreenState extends State<CartScreen> {
                                       ),
                                     )
                                   : Text(
-                                      'Buy now',
+                                      online ? 'Buy now' : 'I am interested',
                                       style: GoogleFonts.cinzel(
                                         fontWeight: FontWeight.w700,
                                         letterSpacing: 1,
@@ -344,8 +484,355 @@ class _CartScreenState extends State<CartScreen> {
                     ),
                   ),
                 ],
+              );
+                },
               ),
       ),
+    );
+  }
+}
+
+class _CheckoutDetails {
+  const _CheckoutDetails({
+    required this.address,
+    required this.mobile,
+    required this.city,
+    required this.pincode,
+  });
+
+  final String address;
+  final String mobile;
+  final String city;
+  final String pincode;
+}
+
+class _CheckoutDetailsDialog extends StatefulWidget {
+  const _CheckoutDetailsDialog({required this.defaultMobile});
+
+  final String defaultMobile;
+
+  @override
+  State<_CheckoutDetailsDialog> createState() => _CheckoutDetailsDialogState();
+}
+
+class _CheckoutDetailsDialogState extends State<_CheckoutDetailsDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _mobileCtrl;
+  late final TextEditingController _addressCtrl;
+  late final TextEditingController _cityCtrl;
+  late final TextEditingController _pincodeCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _mobileCtrl = TextEditingController(text: widget.defaultMobile);
+    _addressCtrl = TextEditingController();
+    _cityCtrl = TextEditingController();
+    _pincodeCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _mobileCtrl.dispose();
+    _addressCtrl.dispose();
+    _cityCtrl.dispose();
+    _pincodeCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    Navigator.pop(
+      context,
+      _CheckoutDetails(
+        address: _addressCtrl.text.trim(),
+        mobile: _mobileCtrl.text.trim(),
+        city: _cityCtrl.text.trim(),
+        pincode: _pincodeCtrl.text.trim(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(
+        'Delivery details',
+        style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
+      ),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.softGoldBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppColors.gold.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.storefront_outlined,
+                      color: AppColors.deepGold,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Payment: Pay at store\nNo online payment — settle when you visit.',
+                        style: GoogleFonts.cinzel(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.charcoal,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _mobileCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'Mobile number *',
+                  prefixIcon: Icon(Icons.phone_outlined),
+                ),
+                validator: (v) {
+                  final t = v?.trim() ?? '';
+                  if (t.isEmpty) return 'Enter mobile number';
+                  if (t.length < 10) return 'Enter a valid mobile number';
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _addressCtrl,
+                maxLines: 3,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Delivery / contact address *',
+                  alignLabelWithHint: true,
+                  prefixIcon: Icon(Icons.location_on_outlined),
+                ),
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) return 'Enter address';
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _cityCtrl,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'City *',
+                  prefixIcon: Icon(Icons.location_city_outlined),
+                ),
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) return 'Enter city';
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _pincodeCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Pincode *',
+                  prefixIcon: Icon(Icons.pin_outlined),
+                ),
+                validator: (v) {
+                  final t = v?.trim() ?? '';
+                  if (t.isEmpty) return 'Enter pincode';
+                  if (!RegExp(r'^\d{6}$').hasMatch(t)) {
+                    return 'Enter a valid 6-digit pincode';
+                  }
+                  return null;
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: _submit,
+          child: const Text('Place order'),
+        ),
+      ],
+    );
+  }
+}
+
+class _InterestDetails {
+  const _InterestDetails({
+    required this.name,
+    required this.mobile,
+    required this.city,
+    this.email = '',
+    this.notes = '',
+  });
+
+  final String name;
+  final String mobile;
+  final String city;
+  final String email;
+  final String notes;
+}
+
+class _InterestDetailsDialog extends StatefulWidget {
+  const _InterestDetailsDialog({
+    this.defaultName = '',
+    this.defaultMobile = '',
+  });
+
+  final String defaultName;
+  final String defaultMobile;
+
+  @override
+  State<_InterestDetailsDialog> createState() => _InterestDetailsDialogState();
+}
+
+class _InterestDetailsDialogState extends State<_InterestDetailsDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _mobileCtrl;
+  late final TextEditingController _emailCtrl;
+  late final TextEditingController _cityCtrl;
+  late final TextEditingController _notesCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.defaultName);
+    _mobileCtrl = TextEditingController(text: widget.defaultMobile);
+    _emailCtrl = TextEditingController();
+    _cityCtrl = TextEditingController();
+    _notesCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _mobileCtrl.dispose();
+    _emailCtrl.dispose();
+    _cityCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    Navigator.pop(
+      context,
+      _InterestDetails(
+        name: _nameCtrl.text.trim(),
+        mobile: _mobileCtrl.text.trim(),
+        city: _cityCtrl.text.trim(),
+        email: _emailCtrl.text.trim(),
+        notes: _notesCtrl.text.trim(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(
+        'Your details',
+        style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
+      ),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Online ordering is currently off. Leave your details and we will contact you about the products in your cart.',
+                style: TextStyle(fontSize: 12, color: Colors.black54, height: 1.35),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _nameCtrl,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Name *',
+                  prefixIcon: Icon(Icons.person_outline),
+                ),
+                validator: (v) =>
+                    (v?.trim().isEmpty ?? true) ? 'Enter your name' : null,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _mobileCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'Mobile number *',
+                  prefixIcon: Icon(Icons.phone_outlined),
+                ),
+                validator: (v) {
+                  final t = v?.trim() ?? '';
+                  if (t.isEmpty) return 'Enter mobile number';
+                  if (t.length < 10) return 'Enter a valid mobile number';
+                  return null;
+                },
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _emailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'Email (optional)',
+                  prefixIcon: Icon(Icons.email_outlined),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _cityCtrl,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'City *',
+                  prefixIcon: Icon(Icons.location_city_outlined),
+                ),
+                validator: (v) =>
+                    (v?.trim().isEmpty ?? true) ? 'Enter city' : null,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _notesCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Notes (optional)',
+                  prefixIcon: Icon(Icons.notes_outlined),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: _submit,
+          child: const Text('Submit'),
+        ),
+      ],
     );
   }
 }

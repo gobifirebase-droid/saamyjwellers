@@ -64,6 +64,9 @@ class BannerModel {
         return 'Lightweight Models';
       case 'festival':
         return 'Festival Offers';
+      case 'bestsellers':
+      case 'best_sellers':
+        return 'Best Sellers';
       default:
         return raw;
     }

@@ -3,8 +3,10 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../models/banner_model.dart';
+import '../../models/product_model.dart';
 import '../../services/banner_service.dart';
 import '../../utils/image_picker_helper.dart';
+import '../../widgets/admin_page_scaffold.dart';
 import '../../widgets/product_image.dart';
 
 class AdminBannerFormScreen extends StatefulWidget {
@@ -20,11 +22,11 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _titleCtrl = TextEditingController();
   final _subtitleCtrl = TextEditingController();
-  final _typeCtrl = TextEditingController();
   final _emojiCtrl = TextEditingController();
   final _sortCtrl = TextEditingController();
   final _service = BannerService();
 
+  String _bannerType = ProductBannerType.bestSellers;
   String _colorHex = '#6B1E2A';
   String _imageUrl = '';
   bool _active = true;
@@ -48,7 +50,13 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
     if (b != null) {
       _titleCtrl.text = b.title;
       _subtitleCtrl.text = b.subtitle;
-      _typeCtrl.text = b.type;
+      _bannerType = ProductBannerType.normalize(
+        b.type,
+        fallback: ProductBannerType.bestSellers,
+      );
+      if (!ProductBannerType.bannerChoices.contains(_bannerType)) {
+        _bannerType = ProductBannerType.bestSellers;
+      }
       _emojiCtrl.text = b.emoji;
       _sortCtrl.text = b.sortOrder.toString();
       _colorHex = b.colorHex;
@@ -57,8 +65,9 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
     } else {
       _emojiCtrl.text = '✨';
       _sortCtrl.text = '1';
-      _typeCtrl.text = 'Trending Products';
-      _titleCtrl.text = 'Trending Products';
+      _bannerType = ProductBannerType.bestSellers;
+      _titleCtrl.text = ProductBannerType.bestSellers;
+      _subtitleCtrl.text = 'Customer favourites from Saamy Jewellers';
     }
   }
 
@@ -66,7 +75,6 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
   void dispose() {
     _titleCtrl.dispose();
     _subtitleCtrl.dispose();
-    _typeCtrl.dispose();
     _emojiCtrl.dispose();
     _sortCtrl.dispose();
     super.dispose();
@@ -95,7 +103,7 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
         id: widget.banner?.id ?? '',
         title: _titleCtrl.text.trim(),
         subtitle: _subtitleCtrl.text.trim(),
-        type: _typeCtrl.text.trim(),
+        type: _bannerType,
         imageUrl: imageUrl,
         emoji: _emojiCtrl.text.trim().isEmpty ? '✨' : _emojiCtrl.text.trim(),
         colorHex: _colorHex,
@@ -151,17 +159,15 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_isEdit ? 'Edit banner' : 'Add banner'),
-        actions: [
-          if (_isEdit)
-            IconButton(
-              onPressed: _delete,
-              icon: const Icon(Icons.delete_outline),
-            ),
-        ],
-      ),
+    return AdminPageScaffold(
+      title: _isEdit ? 'Edit banner' : 'Add banner',
+      actions: [
+        if (_isEdit)
+          IconButton(
+            onPressed: _delete,
+            icon: const Icon(Icons.delete_outline),
+          ),
+      ],
       body: SafeArea(
         child: Form(
           key: _formKey,
@@ -207,14 +213,32 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              TextFormField(
-                controller: _typeCtrl,
+              DropdownButtonFormField<String>(
+                key: ValueKey('banner-type-$_bannerType'),
+                value: ProductBannerType.bannerChoices.contains(_bannerType)
+                    ? _bannerType
+                    : ProductBannerType.bestSellers,
                 decoration: const InputDecoration(
                   labelText: 'Banner type',
-                  hintText: 'e.g. Trending Products',
+                  helperText:
+                      'Must match product Banner type to show related products',
                 ),
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Required' : null,
+                items: ProductBannerType.bannerChoices
+                    .map(
+                      (t) => DropdownMenuItem(value: t, child: Text(t)),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() {
+                    _bannerType = v;
+                    if (_titleCtrl.text.trim().isEmpty ||
+                        ProductBannerType.bannerChoices
+                            .contains(_titleCtrl.text.trim())) {
+                      _titleCtrl.text = v;
+                    }
+                  });
+                },
               ),
               const SizedBox(height: 12),
               TextFormField(

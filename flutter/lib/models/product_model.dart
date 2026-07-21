@@ -1,7 +1,8 @@
 enum ProductAudience {
   men('M', 'Men'),
   women('W', 'Women'),
-  both('B', 'Both');
+  both('B', 'Both'),
+  kids('K', 'Kids');
 
   const ProductAudience(this.code, this.label);
   final String code;
@@ -22,7 +23,7 @@ class ProductModel {
   final String productCode;
   final String description;
   final String category;
-  /// M = Men, W = Women, B = Both
+  /// M = Men, W = Women, B = Both, K = Kids
   final String forAudience;
   final double price;
   final double weightGrams;
@@ -30,9 +31,18 @@ class ProductModel {
   final double discountPercent;
   final double makingCharges;
   final String metal;
+  /// Display purity: [ProductPurity.hallmark916] or [ProductPurity.pure24].
   final String purity;
+  /// Derived rate key (24 / 22 / 18) from [purity] — not shown in catalog UI.
+  final String carat;
   final String imageUrl;
+  /// Pre-crop / full upload shown on catalog hover or tap (catalog card uses [imageUrl]).
+  final String fullImageUrl;
   final String imageEmoji;
+  /// Catalog placement: Normal = catalog only; other values link to a home banner.
+  final String bannerType;
+  /// When true, catalog hover shows the image framed like the admin preview box.
+  final bool hoverLikePreview;
   final bool inStock;
 
   const ProductModel({
@@ -48,12 +58,43 @@ class ProductModel {
     this.makingCharges = 0,
     required this.metal,
     required this.purity,
+    this.carat = '22',
     this.imageUrl = '',
+    this.fullImageUrl = '',
     this.imageEmoji = '💎',
+    this.bannerType = ProductBannerType.normal,
+    this.hoverLikePreview = false,
     this.inStock = true,
   });
 
+  /// Normalize stored values like "22ct" → "22".
+  static String normalizeCarat(String? value) {
+    final raw = (value ?? '').trim().toLowerCase();
+    if (raw.contains('24')) return '24';
+    if (raw.contains('18')) return '18';
+    if (raw.contains('22') || raw.contains('916') || raw.isEmpty) return '22';
+    if (raw == '24' || raw == '22' || raw == '18') return raw;
+    return '22';
+  }
+
+  /// Short badge text for catalog cards.
+  String get purityBadge {
+    if (ProductPurity.isPure24And916(purity)) return '24/916';
+    if (ProductPurity.isPure24(purity) || carat.contains('24')) return '24';
+    return '916';
+  }
+
+  /// Purity line on catalog / product details.
+  String get purityDisplay => ProductPurity.displayLabel(purity);
+
   bool get hasImage => imageUrl.trim().isNotEmpty;
+
+  bool get isCatalogOnly => ProductBannerType.isNormal(bannerType);
+
+  String get catalogFullImageUrl {
+    final full = fullImageUrl.trim();
+    return full.isNotEmpty ? full : imageUrl;
+  }
 
   String get displayProductId {
     final code = productCode.trim();
@@ -64,16 +105,35 @@ class ProductModel {
 
   String get forLabel => audience.label;
 
-  /// Pre-discount total from live rate:
+  /// Pre-discount total from live rate using product purity/carat:
   /// (rate × weight) + wastage% of (rate × weight) + making charges
   double priceFromRates(MetalRates rates) {
+    final rateCarat = carat.isNotEmpty
+        ? carat
+        : ProductPurity.caratFor(purity);
     return rates.estimatePrice(
       weightGrams: weightGrams,
       wastagePercent: wastagePercent,
       metal: metal,
+      carat: rateCarat,
       purity: purity,
       makingCharges: makingCharges,
     );
+  }
+
+  /// Catalog display total. [pure24] false = 916/22ct rate, true = pure 24ct.
+  /// Applies discount % the same way as [finalPrice].
+  double catalogPriceFor(MetalRates rates, {required bool pure24}) {
+    final total = rates.estimatePrice(
+      weightGrams: weightGrams,
+      wastagePercent: wastagePercent,
+      metal: metal,
+      carat: pure24 ? '24' : '22',
+      purity: pure24 ? ProductPurity.pure24 : ProductPurity.hallmark916,
+      makingCharges: makingCharges,
+    );
+    final d = discountPercent.clamp(0, 100);
+    return total * (1 - d / 100);
   }
 
   /// Stored [price] after discount %.
@@ -96,8 +156,12 @@ class ProductModel {
       makingCharges: makingCharges,
       metal: metal,
       purity: purity,
+      carat: carat,
       imageUrl: imageUrl,
+      fullImageUrl: fullImageUrl,
       imageEmoji: imageEmoji,
+      bannerType: bannerType,
+      hoverLikePreview: hoverLikePreview,
       inStock: inStock,
     );
   }
@@ -114,31 +178,247 @@ class ProductModel {
       'discountPercent': discountPercent,
       'makingCharges': makingCharges,
       'metal': metal,
-      'purity': purity,
+      'purity': ProductPurity.normalize(purity),
+      'carat': carat.isEmpty ? ProductPurity.caratFor(purity) : carat,
       'imageUrl': imageUrl,
+      'fullImageUrl': fullImageUrl,
       'imageEmoji': imageEmoji,
+      'bannerType': ProductBannerType.normalize(bannerType),
+      'hoverLikePreview': hoverLikePreview,
       'inStock': inStock,
     };
   }
 
+  /// Canonical category (Necklace → Necklaces, etc.).
+  static String normalizeCategory(String? value) {
+    final raw = (value ?? '').trim();
+    if (raw.isEmpty) return 'Rings';
+    const known = [
+      'Bangles',
+      'Chains',
+      'Earrings',
+      'Rings',
+      'Necklaces',
+      'Antique Haram',
+      'Bracelets',
+      'Coins',
+      'Pendants',
+      'Anklets',
+    ];
+    final key = raw.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    if (key.contains('antique') && key.contains('haram')) {
+      return 'Antique Haram';
+    }
+    if (key == 'haram' || key == 'harams') return 'Antique Haram';
+    for (final c in known) {
+      final ck = c.toLowerCase();
+      if (ck == key) return c;
+      if (ck.endsWith('s') && ck.substring(0, ck.length - 1) == key) return c;
+      if (key.endsWith('s') && key.substring(0, key.length - 1) == ck) {
+        return c;
+      }
+    }
+    return raw;
+  }
+
   factory ProductModel.fromMap(String id, Map<String, dynamic> map) {
+    String str(dynamic v, [String fallback = '']) {
+      if (v == null) return fallback;
+      if (v is String) return v;
+      return v.toString();
+    }
+
+    final purity = ProductPurity.normalize(
+      str(map['purity']),
+      fallbackCarat: str(map['carat']),
+    );
     return ProductModel(
       id: id,
-      productCode: map['productCode'] as String? ?? '',
-      description: map['description'] as String? ?? '',
-      category: map['category'] as String? ?? '',
-      forAudience: (map['forAudience'] as String? ?? 'B').toUpperCase(),
+      productCode: str(map['productCode']),
+      description: str(map['description']),
+      category: ProductModel.normalizeCategory(str(map['category'])),
+      forAudience: str(map['forAudience'], 'B').toUpperCase(),
       price: (map['price'] as num?)?.toDouble() ?? 0,
       weightGrams: (map['weightGrams'] as num?)?.toDouble() ?? 0,
       wastagePercent: (map['wastagePercent'] as num?)?.toDouble() ?? 0,
       discountPercent: (map['discountPercent'] as num?)?.toDouble() ?? 0,
       makingCharges: (map['makingCharges'] as num?)?.toDouble() ?? 0,
-      metal: map['metal'] as String? ?? 'Gold',
-      purity: map['purity'] as String? ?? '22K',
-      imageUrl: map['imageUrl'] as String? ?? '',
-      imageEmoji: map['imageEmoji'] as String? ?? '💎',
+      metal: str(map['metal'], 'Gold'),
+      purity: purity,
+      carat: ProductModel.normalizeCarat(
+        str(map['carat']).isNotEmpty
+            ? str(map['carat'])
+            : ProductPurity.caratFor(purity),
+      ),
+      imageUrl: str(map['imageUrl']),
+      fullImageUrl: str(map['fullImageUrl']),
+      imageEmoji: str(map['imageEmoji'], '💎'),
+      bannerType: ProductBannerType.normalize(
+        str(map['bannerType']),
+        fallback: ProductBannerType.bestSellers,
+      ),
+      hoverLikePreview: map['hoverLikePreview'] as bool? ?? false,
       inStock: map['inStock'] as bool? ?? true,
     );
+  }
+}
+
+/// Product purity shown in UI (replaces carat column).
+class ProductPurity {
+  static const hallmark916 = '916 22ct Hallmark';
+  static const pure24 = 'Pure 24ct Hallmark';
+  /// Coin / dual option — available in both purities.
+  static const pure24And916 =
+      'Available in both 916 22ct & pure 24 ct';
+
+  static const options = [hallmark916, pure24, pure24And916];
+
+  /// Compact text for tight UI (rate chip, narrow columns).
+  static String shortLabel(String? value) {
+    final n = normalize(value);
+    if (n == pure24And916) return 'Both 916 & 24ct';
+    if (n == pure24) return 'Pure 24ct';
+    return '916 22ct';
+  }
+
+  /// Full label for catalog, admin dropdown, and product detail.
+  static String displayLabel(String? value) => normalize(value);
+
+  static bool isPure24And916(String? value) {
+    final key = (value ?? '').toLowerCase().trim();
+    if (key.isEmpty) return false;
+    if (key.contains('both')) return true;
+    if (key.contains('available in both')) return true;
+    if (key.contains('24ct/916') ||
+        key.contains('24ct/hallmark') ||
+        key.contains('24/916') ||
+        key.contains('24 ct / 916')) {
+      return true;
+    }
+    // Legacy dual: "Pure 24 ct / 916 Hallmark"
+    if (key.contains('/') &&
+        key.contains('916') &&
+        (key.contains('24') || key.contains('pure'))) {
+      return true;
+    }
+    return false;
+  }
+
+  static bool isPure24(String? value) {
+    if (isPure24And916(value)) return false;
+    final key = (value ?? '').toLowerCase();
+    if (key.contains('pure 24')) return true;
+    if (key.contains('24') && !key.contains('916')) return true;
+    return false;
+  }
+
+  static bool is916(String? value) {
+    if (isPure24And916(value) || isPure24(value)) return false;
+    final key = (value ?? '').toLowerCase();
+    return key.contains('916') ||
+        key.contains('22') ||
+        key.contains('hallmark');
+  }
+
+  /// Rate carat key used with [MetalRates].
+  static String caratFor(String? purity) {
+    if (isPure24And916(purity) || isPure24(purity)) return '24';
+    return '22';
+  }
+
+  static String normalize(String? value, {String fallbackCarat = ''}) {
+    final raw = (value ?? '').trim();
+    if (raw.isEmpty) {
+      return ProductModel.normalizeCarat(fallbackCarat) == '24'
+          ? pure24
+          : hallmark916;
+    }
+    if (isPure24And916(raw)) return pure24And916;
+
+    final key = raw.toLowerCase();
+    // Pure 24 only (not dual, not 916-only).
+    if (key.contains('pure 24') ||
+        (key.contains('24') && !key.contains('916') && !key.contains('22'))) {
+      return pure24;
+    }
+    if (key.contains('916') ||
+        key.contains('22') ||
+        key == '22k' ||
+        key.contains('hallmark') ||
+        key.contains('18')) {
+      return hallmark916;
+    }
+    return ProductModel.normalizeCarat(fallbackCarat) == '24'
+        ? pure24
+        : hallmark916;
+  }
+}
+
+/// Shared product ↔ home-banner linking types.
+class ProductBannerType {
+  static const normal = 'Normal';
+  static const bestSellers = 'Best Sellers';
+  static const trending = 'Trending Products';
+  static const lightweight = 'Lightweight Models';
+  static const festival = 'Festival Offers';
+
+  /// Choices shown on the product form (includes Normal).
+  static const productChoices = [
+    normal,
+    bestSellers,
+    trending,
+    lightweight,
+    festival,
+  ];
+
+  /// Choices for banner documents (excludes Normal).
+  static const bannerChoices = [
+    bestSellers,
+    trending,
+    lightweight,
+    festival,
+  ];
+
+  static bool isNormal(String? value) {
+    final key = (value ?? '').trim().toLowerCase();
+    return key.isEmpty || key == 'normal';
+  }
+
+  static String normalize(String? value, {String fallback = normal}) {
+    final raw = (value ?? '').trim();
+    if (raw.isEmpty) return fallback;
+    final key = raw.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    switch (key) {
+      case 'normal':
+        return normal;
+      case 'best sellers':
+      case 'bestsellers':
+      case 'best seller':
+        return bestSellers;
+      case 'trending products':
+      case 'trending':
+        return trending;
+      case 'lightweight models':
+      case 'lightweight':
+        return lightweight;
+      case 'festival offers':
+      case 'festival':
+        return festival;
+      default:
+        // Keep custom banner labels so admin-typed banners still match.
+        for (final known in [...productChoices, ...bannerChoices]) {
+          if (known.toLowerCase() == key) return known;
+        }
+        return raw;
+    }
+  }
+
+  static bool matches(String productType, String bannerType) {
+    final a = normalize(productType, fallback: '');
+    final b = normalize(bannerType, fallback: '');
+    if (a.isEmpty || b.isEmpty) return false;
+    if (isNormal(a) || isNormal(b)) return false;
+    return a.toLowerCase() == b.toLowerCase();
   }
 }
 
@@ -201,10 +481,23 @@ class MetalRates {
         'updatedAt': updatedAt.toIso8601String(),
       };
 
-  double rateFor({required String metal, required String purity}) {
+  double rateFor({
+    required String metal,
+    String carat = '22',
+    String purity = '',
+  }) {
     if (metal.toLowerCase() == 'silver') return silverPerGram;
-    if (purity.contains('24')) return gold24kPerGram;
-    if (purity.contains('18')) return gold18kPerGram;
+    final fromPurity = ProductPurity.normalize(
+      purity,
+      fallbackCarat: carat,
+    );
+    final key = carat.trim().isNotEmpty
+        ? carat
+        : ProductPurity.caratFor(fromPurity);
+    if (key.contains('24') || ProductPurity.isPure24(purity)) {
+      return gold24kPerGram;
+    }
+    if (key.contains('18')) return gold18kPerGram;
     return gold22kPerGram;
   }
 
@@ -213,10 +506,11 @@ class MetalRates {
     required double weightGrams,
     required double wastagePercent,
     required String metal,
-    required String purity,
+    String carat = '22',
+    String purity = '',
     double makingCharges = 0,
   }) {
-    final rate = rateFor(metal: metal, purity: purity);
+    final rate = rateFor(metal: metal, carat: carat, purity: purity);
     final metalValue = rate * weightGrams;
     final wastageValue = metalValue * (wastagePercent / 100);
     return metalValue + wastageValue + makingCharges;

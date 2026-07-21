@@ -1,0 +1,411 @@
+import 'dart:typed_data';
+
+import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+
+import '../models/accounting_models.dart';
+import 'accounting_history_filter.dart';
+
+class _ReportTheme {
+  static final dark = PdfColor.fromInt(0xFF4A3410);
+  static final mid = PdfColor.fromInt(0xFF8A6A1F);
+  static final line = PdfColor.fromInt(0xFFD6B65A);
+  static final soft = PdfColor.fromInt(0xFFFBF5E6);
+}
+
+class AccountingHistoryReportPdf {
+  static Future<Uint8List> build({
+    required List<FilteredAccountingDay> days,
+    required AccountingHistoryFilters filters,
+  }) async {
+    final currency = NumberFormat.currency(locale: 'en_IN', symbol: 'Rs ');
+    final dayFmt = DateFormat('dd MMM yyyy');
+    final closedFmt = DateFormat('dd MMM yyyy, hh:mm a');
+    final generated = DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.now());
+    final totals = AccountingHistoryFilter.totals(days);
+
+    final doc = pw.Document(
+      title: 'Accounting History Report',
+      author: 'Sammy Jewellers',
+    );
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.symmetric(horizontal: 28, vertical: 28),
+        theme: pw.ThemeData(
+          defaultTextStyle: const pw.TextStyle(fontSize: 9),
+        ),
+        header: (context) => _simpleHeader(
+          generated: generated,
+          filters: filters,
+          isFirstPage: context.pageNumber == 1,
+        ),
+        footer: (context) => _richFooter(context),
+        build: (context) => [
+          _summaryBox(totals, currency),
+          pw.SizedBox(height: 14),
+          ...days.expand((f) => _daySection(f, currency, dayFmt, closedFmt)),
+        ],
+      ),
+    );
+
+    return doc.save();
+  }
+
+  static pw.Widget _simpleHeader({
+    required String generated,
+    required AccountingHistoryFilters filters,
+    required bool isFirstPage,
+  }) {
+    return pw.Column(
+      children: [
+        pw.Container(
+          width: double.infinity,
+          padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: pw.BoxDecoration(
+            color: _ReportTheme.soft,
+            border: pw.Border.all(color: _ReportTheme.line, width: 0.8),
+          ),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text(
+                'SJ | Sammy Jewellers',
+                style: pw.TextStyle(
+                  fontSize: 13,
+                  fontWeight: pw.FontWeight.bold,
+                  color: _ReportTheme.dark,
+                ),
+              ),
+              pw.SizedBox(height: 2),
+              pw.Text(
+                'Accounting History Report',
+                style: pw.TextStyle(
+                  fontSize: 10,
+                  color: _ReportTheme.mid,
+                ),
+              ),
+              pw.SizedBox(height: 4),
+              pw.Text(
+                'Generated: $generated',
+                style: pw.TextStyle(fontSize: 8, color: _ReportTheme.mid),
+              ),
+              pw.Text(
+                'Filters: ${filters.describeFilters()}',
+                style: pw.TextStyle(fontSize: 8, color: _ReportTheme.mid),
+              ),
+            ],
+          ),
+        ),
+        pw.SizedBox(height: isFirstPage ? 8 : 10),
+      ],
+    );
+  }
+
+  static pw.Widget _richFooter(pw.Context context) {
+    return pw.Container(
+      padding: const pw.EdgeInsets.only(top: 6),
+      decoration: const pw.BoxDecoration(
+        border: pw.Border(
+          top: pw.BorderSide(color: PdfColors.grey400, width: 0.5),
+        ),
+      ),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          pw.Text(
+            'Sammy Jewellers - Confidential',
+            style: pw.TextStyle(fontSize: 8, color: _ReportTheme.mid),
+          ),
+          pw.Text(
+            'Page ${context.pageNumber} of ${context.pagesCount}',
+            style: pw.TextStyle(
+              fontSize: 8,
+              color: _ReportTheme.mid,
+              fontWeight: pw.FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static pw.Widget _summaryBox(ReportTotals t, NumberFormat currency) {
+    return pw.Container(
+      padding: const pw.EdgeInsets.all(12),
+      decoration: pw.BoxDecoration(
+        border: pw.Border.all(color: _ReportTheme.line, width: 0.8),
+        color: PdfColors.white,
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(
+            'REPORT SUMMARY',
+            style: pw.TextStyle(
+              fontWeight: pw.FontWeight.bold,
+              fontSize: 11,
+              color: _ReportTheme.dark,
+            ),
+          ),
+          pw.SizedBox(height: 8),
+          pw.Row(
+            children: [
+              _summaryCell('Days', '${t.days}'),
+              _summaryCell('Opening (sum)', currency.format(t.opening)),
+              _summaryCell('Sales (filtered)', currency.format(t.sales)),
+            ],
+          ),
+          pw.SizedBox(height: 6),
+          pw.Row(
+            children: [
+              _summaryCell('Expenses (filtered)', currency.format(t.expenses)),
+              _summaryCell('Expected (sum)', currency.format(t.expectedClosing)),
+              _summaryCell('Actual (sum)', currency.format(t.actualClosing)),
+            ],
+          ),
+          pw.SizedBox(height: 6),
+          pw.Row(
+            children: [
+              _summaryCell(
+                'Actual vs Expected',
+                currency.format(t.actualVsExpectedDifference),
+              ),
+              pw.Spacer(flex: 2),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  static pw.Widget _summaryCell(String label, String value) {
+    return pw.Expanded(
+      child: pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(horizontal: 4),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text(
+              label,
+              style: pw.TextStyle(fontSize: 7.5, color: _ReportTheme.mid),
+            ),
+            pw.Text(
+              value,
+              style: pw.TextStyle(
+                fontSize: 10,
+                fontWeight: pw.FontWeight.bold,
+                color: _ReportTheme.dark,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static List<pw.Widget> _daySection(
+    FilteredAccountingDay f,
+    NumberFormat currency,
+    DateFormat dayFmt,
+    DateFormat closedFmt,
+  ) {
+    final day = f.day;
+    final dayLabel = dayFmt.format(
+      AccountingModels.parseDayKey(day.businessDate),
+    );
+    final varianceLabel = day.variance.abs() < 0.01
+        ? 'Tally OK'
+        : day.variance > 0
+            ? 'Excess ${currency.format(day.variance)}'
+            : 'Short ${currency.format(day.variance.abs())}';
+
+    return [
+      pw.SizedBox(height: 6),
+      pw.Container(
+        width: double.infinity,
+        padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: pw.BoxDecoration(
+          color: _ReportTheme.soft,
+          border: pw.Border.all(color: _ReportTheme.line, width: 0.8),
+        ),
+        child: pw.Text(
+          'DAY: $dayLabel  |  Version v${day.closeVersion}  |  Closed ${closedFmt.format(day.closedAt)}',
+          style: pw.TextStyle(
+            fontWeight: pw.FontWeight.bold,
+            fontSize: 10,
+            color: _ReportTheme.dark,
+          ),
+        ),
+      ),
+      pw.Table(
+        border: pw.TableBorder.all(color: _ReportTheme.line, width: 0.5),
+        columnWidths: {
+          0: const pw.FlexColumnWidth(2),
+          1: const pw.FlexColumnWidth(2),
+          2: const pw.FlexColumnWidth(2),
+          3: const pw.FlexColumnWidth(2),
+        },
+        children: [
+          _tableHeaderRow(['Opening', 'Sales', 'Expenses', 'Expected']),
+          _tableDataRow([
+            currency.format(day.openingBalance),
+            currency.format(day.totalSales),
+            currency.format(day.totalExpenses),
+            currency.format(day.expectedClosing),
+          ]),
+          _tableHeaderRow(['Actual counter', 'Variance', '', '']),
+          _tableDataRow([
+            currency.format(day.actualCounterBalance),
+            varianceLabel,
+            '',
+            '',
+          ]),
+        ],
+      ),
+      pw.SizedBox(height: 8),
+      _sectionTitle('SALES (${f.sales.length})'),
+      pw.SizedBox(height: 4),
+      if (f.sales.isEmpty)
+        pw.Text(
+          '(none matching filters)',
+          style: pw.TextStyle(fontSize: 8, color: _ReportTheme.mid),
+        )
+      else
+        pw.Table(
+          border: pw.TableBorder.all(color: _ReportTheme.line, width: 0.5),
+          columnWidths: {
+            0: const pw.FlexColumnWidth(2.5),
+            1: const pw.FlexColumnWidth(2.5),
+            2: const pw.FlexColumnWidth(1),
+            3: const pw.FlexColumnWidth(1.5),
+          },
+          children: [
+            _tableHeaderRow(['Customer', 'Product', 'Weight (g)', 'Amount']),
+            ...f.sales.map(
+              (s) => _tableDataRow([
+                s.customerName,
+                s.productName,
+                s.weightGrams.toStringAsFixed(2),
+                currency.format(s.amount),
+              ]),
+            ),
+            _tableSubtotalRow([
+              'Subtotal',
+              '',
+              '',
+              currency.format(f.filteredSalesTotal),
+            ]),
+          ],
+        ),
+      pw.SizedBox(height: 8),
+      _sectionTitle('EXPENSES (${f.expenses.length})'),
+      pw.SizedBox(height: 4),
+      if (f.expenses.isEmpty)
+        pw.Text(
+          '(none matching filters)',
+          style: pw.TextStyle(fontSize: 8, color: _ReportTheme.mid),
+        )
+      else
+        pw.Table(
+          border: pw.TableBorder.all(color: _ReportTheme.line, width: 0.5),
+          columnWidths: {
+            0: const pw.FlexColumnWidth(4),
+            1: const pw.FlexColumnWidth(1.5),
+          },
+          children: [
+            _tableHeaderRow(['Description', 'Amount']),
+            ...f.expenses.map(
+              (e) => _tableDataRow([e.description, currency.format(e.amount)]),
+            ),
+            _tableSubtotalRow([
+              'Subtotal',
+              currency.format(f.filteredExpensesTotal),
+            ]),
+          ],
+        ),
+      pw.SizedBox(height: 12),
+      pw.Divider(color: _ReportTheme.line, thickness: 0.6),
+    ];
+  }
+
+  static pw.Widget _sectionTitle(String text) {
+    return pw.Container(
+      width: double.infinity,
+      padding: const pw.EdgeInsets.only(bottom: 2),
+      decoration: pw.BoxDecoration(
+        border: pw.Border(
+          bottom: pw.BorderSide(color: _ReportTheme.line, width: 0.6),
+        ),
+      ),
+      child: pw.Text(
+        text,
+        style: pw.TextStyle(
+          fontWeight: pw.FontWeight.bold,
+          fontSize: 9,
+          color: _ReportTheme.dark,
+        ),
+      ),
+    );
+  }
+
+  static pw.TableRow _tableHeaderRow(List<String> cells) {
+    return pw.TableRow(
+      decoration: pw.BoxDecoration(color: _ReportTheme.soft),
+      children: cells
+          .map(
+            (c) => pw.Padding(
+              padding: const pw.EdgeInsets.all(5),
+              child: pw.Text(
+                c,
+                style: pw.TextStyle(
+                  fontSize: 8,
+                  fontWeight: pw.FontWeight.bold,
+                  color: _ReportTheme.dark,
+                ),
+              ),
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  static pw.TableRow _tableDataRow(List<String> cells) {
+    return pw.TableRow(
+      children: cells
+          .map(
+            (c) => pw.Padding(
+              padding: const pw.EdgeInsets.all(5),
+              child: pw.Text(
+                c,
+                style: pw.TextStyle(fontSize: 8, color: _ReportTheme.dark),
+              ),
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  static pw.TableRow _tableSubtotalRow(List<String> cells) {
+    return pw.TableRow(
+      decoration: pw.BoxDecoration(color: _ReportTheme.soft),
+      children: cells
+          .map(
+            (c) => pw.Padding(
+              padding: const pw.EdgeInsets.all(5),
+              child: pw.Text(
+                c,
+                style: pw.TextStyle(
+                  fontSize: 8,
+                  fontWeight: pw.FontWeight.bold,
+                  color: _ReportTheme.dark,
+                ),
+              ),
+            ),
+          )
+          .toList(),
+    );
+  }
+}

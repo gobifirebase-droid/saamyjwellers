@@ -6,10 +6,14 @@ import '../../controllers/auth_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/sammy_logo.dart';
 import '../catalog_screen.dart';
+import 'admin_accounting_screen.dart';
 import 'admin_banners_screen.dart';
+import 'admin_catalog_display_screen.dart';
+import 'admin_orders_screen.dart';
 import 'admin_products_screen.dart';
 import 'admin_rate_history_screen.dart';
 import 'admin_rates_screen.dart';
+import 'admin_shop_settings_screen.dart';
 import 'admin_users_screen.dart';
 
 /// Admin landing page — no customer catalog / contact / about.
@@ -25,21 +29,144 @@ class AdminDashboardScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _switchToUserMode(BuildContext context) async {
+    await context.read<AuthController>().switchToUserMode();
+    if (!context.mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const CatalogScreen()),
+      (_) => false,
+    );
+  }
+
+  int _columnsForWidth(double width) {
+    if (width >= 1100) return 4;
+    return 3; // 9 tiles → 3 rows on phone and tablet
+  }
+
+  _DashboardLayout _layoutFor(
+    double width,
+    double height,
+    int itemCount,
+  ) {
+    const horizontalPad = 16.0;
+    const gridSpacing = 10.0;
+    const headerBlock = 48.0;
+    const bottomPad = 12.0;
+
+    final cols = _columnsForWidth(width);
+    final rows = (itemCount / cols).ceil();
+    final gridWidth = width - horizontalPad * 2;
+    final tileWidth =
+        (gridWidth - gridSpacing * (cols - 1)) / cols;
+    final gridHeight = height - headerBlock - bottomPad;
+    final tileHeight =
+        (gridHeight - gridSpacing * (rows - 1)) / rows;
+    final aspectRatio = tileWidth / tileHeight;
+
+    return _DashboardLayout(
+      columns: cols,
+      aspectRatio: aspectRatio.clamp(0.85, 1.6),
+      compact: tileHeight < 118,
+      tight: tileHeight < 96,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthController>().user;
 
+    final items = <_AdminAction>[
+      _AdminAction(
+        icon: Icons.account_balance_wallet_outlined,
+        title: 'Accounting',
+        subtitle: 'Daily sales & expenses',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => const AdminAccountingScreen(),
+          ),
+        ),
+      ),
+      _AdminAction(
+        icon: Icons.storefront_outlined,
+        title: 'Online mode',
+        subtitle: 'Orders on / interest form',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => const AdminShopSettingsScreen(),
+          ),
+        ),
+      ),
+      _AdminAction(
+        icon: Icons.receipt_long_outlined,
+        title: 'Orders',
+        subtitle: 'Orders & payment',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminOrdersScreen()),
+        ),
+      ),
+      _AdminAction(
+        icon: Icons.inventory_2_outlined,
+        title: 'Products',
+        subtitle: 'Weight & pricing',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminProductsScreen()),
+        ),
+      ),
+      _AdminAction(
+        icon: Icons.view_column_outlined,
+        title: 'Catalog fields',
+        subtitle: 'Show / hide card labels',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => const AdminCatalogDisplayScreen(),
+          ),
+        ),
+      ),
+      _AdminAction(
+        icon: Icons.view_carousel_outlined,
+        title: 'Banners',
+        subtitle: 'Offers & promos',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminBannersScreen()),
+        ),
+      ),
+      _AdminAction(
+        icon: Icons.people_outline,
+        title: 'Users',
+        subtitle: 'Accounts & roles',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminUsersScreen()),
+        ),
+      ),
+      _AdminAction(
+        icon: Icons.currency_rupee,
+        title: 'Live rates',
+        subtitle: '24ct · 22ct · 18ct',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminRatesScreen()),
+        ),
+      ),
+      _AdminAction(
+        icon: Icons.history,
+        title: 'Rate history',
+        subtitle: 'Past rate changes',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminRateHistoryScreen()),
+        ),
+      ),
+    ];
+
     return Scaffold(
       backgroundColor: AppColors.cream,
       appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(100),
+        preferredSize: const Size.fromHeight(84),
         child: SafeArea(
           bottom: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
             child: Container(
-              height: 72,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              height: 64,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(16),
                 gradient: const LinearGradient(
@@ -52,10 +179,17 @@ class AdminDashboardScreen extends StatelessWidget {
                 border: Border.all(
                   color: AppColors.lightGold.withValues(alpha: 0.55),
                 ),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.gold.withValues(alpha: 0.28),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
               ),
               child: Row(
                 children: [
-                  const BrandCrestMark(size: 56, fill: false),
+                  const BrandCrestMark(size: 48, fill: false),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -79,6 +213,17 @@ class AdminDashboardScreen extends StatelessWidget {
                           ),
                         ),
                       ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => _switchToUserMode(context),
+                    child: Text(
+                      'User mode',
+                      style: GoogleFonts.cinzel(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                      ),
                     ),
                   ),
                   TextButton(
@@ -110,92 +255,79 @@ class AdminDashboardScreen extends StatelessWidget {
             ],
           ),
         ),
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(
-              'Store management',
-              style: GoogleFonts.cinzel(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: AppColors.deepGold,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final layout = _layoutFor(
+              constraints.maxWidth,
+              constraints.maxHeight,
+              items.length,
+            );
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Store management',
+                    style: GoogleFonts.cinzel(
+                      fontSize: layout.compact ? 17 : 19,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.deepGold,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Choose a section to manage your store.',
+                    style: TextStyle(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      fontSize: layout.compact ? 11 : 12,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: GridView.builder(
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: layout.columns,
+                        mainAxisSpacing: 10,
+                        crossAxisSpacing: 10,
+                        childAspectRatio: layout.aspectRatio,
+                      ),
+                      itemCount: items.length,
+                      itemBuilder: (context, index) => _AdminGridButton(
+                        action: items[index],
+                        compact: layout.compact,
+                        tight: layout.tight,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Manage products, banners and registered users.',
-              style: TextStyle(color: Colors.black54),
-            ),
-            const SizedBox(height: 20),
-            _DashTile(
-              icon: Icons.inventory_2_outlined,
-              title: 'Manage products',
-              subtitle: 'Add, edit, weight, wastage, making charges',
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const AdminProductsScreen(),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 12),
-            _DashTile(
-              icon: Icons.view_carousel_outlined,
-              title: 'Manage Banners',
-              subtitle: 'Trending, lightweight, festival offers',
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const AdminBannersScreen(),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 12),
-            _DashTile(
-              icon: Icons.people_outline,
-              title: 'Manage users',
-              subtitle: 'Usernames, passwords, roles',
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const AdminUsersScreen()),
-                );
-              },
-            ),
-            const SizedBox(height: 12),
-            _DashTile(
-              icon: Icons.currency_rupee,
-              title: 'Live rates',
-              subtitle: 'Enter 24ct — 22ct & 18ct auto-calculated',
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const AdminRatesScreen()),
-                );
-              },
-            ),
-            const SizedBox(height: 12),
-            _DashTile(
-              icon: Icons.history,
-              title: 'Gold rate history',
-              subtitle: 'View past gold & silver rate changes',
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const AdminRateHistoryScreen(),
-                  ),
-                );
-              },
-            ),
-          ],
+            );
+          },
         ),
       ),
     );
   }
 }
 
-class _DashTile extends StatelessWidget {
-  const _DashTile({
+class _DashboardLayout {
+  const _DashboardLayout({
+    required this.columns,
+    required this.aspectRatio,
+    required this.compact,
+    required this.tight,
+  });
+
+  final int columns;
+  final double aspectRatio;
+  final bool compact;
+  final bool tight;
+}
+
+class _AdminAction {
+  const _AdminAction({
     required this.icon,
     required this.title,
     required this.subtitle,
@@ -206,68 +338,115 @@ class _DashTile extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+}
+
+class _AdminGridButton extends StatelessWidget {
+  const _AdminGridButton({
+    required this.action,
+    this.compact = false,
+    this.tight = false,
+  });
+
+  final _AdminAction action;
+  final bool compact;
+  final bool tight;
 
   @override
   Widget build(BuildContext context) {
+    final iconSize = tight ? 36.0 : (compact ? 44.0 : 52.0);
+    final iconGlyph = tight ? 18.0 : (compact ? 22.0 : 26.0);
+    final titleSize = tight ? 10.5 : (compact ? 11.5 : 13.0);
+    final subtitleSize = tight ? 9.0 : 10.0;
+    final gap = tight ? 4.0 : (compact ? 6.0 : 8.0);
+    final radius = compact ? 14.0 : 16.0;
+
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        onTap: action.onTap,
+        borderRadius: BorderRadius.circular(radius),
         child: Ink(
-          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(radius),
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
                 Colors.white,
-                AppColors.champagne.withValues(alpha: 0.85),
+                AppColors.champagne.withValues(alpha: 0.9),
+                AppColors.softGoldBg.withValues(alpha: 0.95),
               ],
             ),
             border: Border.all(color: AppColors.gold.withValues(alpha: 0.55)),
             boxShadow: [
               BoxShadow(
-                color: AppColors.gold.withValues(alpha: 0.2),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
+                color: AppColors.gold.withValues(alpha: 0.18),
+                blurRadius: 8,
+                offset: const Offset(0, 3),
               ),
             ],
           ),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 26,
-                backgroundColor: AppColors.deepGold,
-                child: Icon(icon, color: Colors.white),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: GoogleFonts.cinzel(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15,
-                        color: AppColors.charcoal,
-                      ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: tight ? 6 : 8,
+              vertical: tight ? 6 : 8,
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: iconSize,
+                  height: iconSize,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color(0xFF7A6210),
+                        AppColors.deepGold,
+                        AppColors.richGold,
+                      ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Colors.black54,
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.deepGold.withValues(alpha: 0.3),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
+                  child: Icon(action.icon, color: Colors.white, size: iconGlyph),
                 ),
-              ),
-              const Icon(Icons.chevron_right, color: AppColors.deepGold),
-            ],
+                SizedBox(height: gap),
+                Text(
+                  action.title,
+                  textAlign: TextAlign.center,
+                  maxLines: tight ? 1 : 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.cinzel(
+                    fontWeight: FontWeight.w700,
+                    fontSize: titleSize,
+                    color: AppColors.charcoal,
+                    height: 1.15,
+                  ),
+                ),
+                if (!tight) ...[
+                  SizedBox(height: gap / 2),
+                  Text(
+                    action.subtitle,
+                    textAlign: TextAlign.center,
+                    maxLines: compact ? 1 : 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: subtitleSize,
+                      color: Colors.black.withValues(alpha: 0.55),
+                      height: 1.15,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),

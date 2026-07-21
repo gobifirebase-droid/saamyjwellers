@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
 
+import '../../controllers/auth_controller.dart';
 import '../../models/user_model.dart';
 import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/admin_page_scaffold.dart';
 
 class AdminUsersScreen extends StatefulWidget {
   const AdminUsersScreen({super.key});
@@ -15,6 +18,62 @@ class AdminUsersScreen extends StatefulWidget {
 class _AdminUsersScreenState extends State<AdminUsersScreen> {
   final _service = AuthService();
   final _visiblePasswords = <String>{};
+  final _nameFilterCtrl = TextEditingController();
+  final _usernameFilterCtrl = TextEditingController();
+  final _mobileFilterCtrl = TextEditingController();
+  String _nameFilter = '';
+  String _usernameFilter = '';
+  String _mobileFilter = '';
+  bool _filtersVisible = false;
+
+  bool get _hasActiveFilters =>
+      _nameFilter.trim().isNotEmpty ||
+      _usernameFilter.trim().isNotEmpty ||
+      _mobileFilter.trim().isNotEmpty;
+
+  @override
+  void dispose() {
+    _nameFilterCtrl.dispose();
+    _usernameFilterCtrl.dispose();
+    _mobileFilterCtrl.dispose();
+    super.dispose();
+  }
+
+  List<UserModel> _filtered(List<UserModel> users) {
+    final nameQ = _nameFilter.trim().toLowerCase();
+    final userQ = _usernameFilter.trim().toLowerCase();
+    final mobileQ = _mobileFilter.trim().toLowerCase();
+    final mobileDigitsQ = mobileQ.replaceAll(RegExp(r'\D'), '');
+
+    return users.where((u) {
+      if (nameQ.isNotEmpty && !u.name.toLowerCase().contains(nameQ)) {
+        return false;
+      }
+      if (userQ.isNotEmpty && u.username.toLowerCase() != userQ) {
+        return false;
+      }
+      if (mobileQ.isNotEmpty) {
+        final contact = u.contact.toLowerCase();
+        final contactDigits = contact.replaceAll(RegExp(r'\D'), '');
+        final exactText = contact == mobileQ;
+        final exactDigits =
+            mobileDigitsQ.isNotEmpty && contactDigits == mobileDigitsQ;
+        if (!exactText && !exactDigits) return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  void _clearFilters() {
+    setState(() {
+      _nameFilterCtrl.clear();
+      _usernameFilterCtrl.clear();
+      _mobileFilterCtrl.clear();
+      _nameFilter = '';
+      _usernameFilter = '';
+      _mobileFilter = '';
+    });
+  }
 
   Future<void> _editUser(UserModel user) async {
     final nameCtrl = TextEditingController(text: user.name);
@@ -286,16 +345,67 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     await _service.updateUserRole(userId: user.id, isAdmin: nextAdmin);
   }
 
+  Future<void> _deleteUser(UserModel user) async {
+    final currentId = context.read<AuthController>().user?.id;
+    if (currentId == user.id) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You cannot delete your own account')),
+      );
+      return;
+    }
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete user?'),
+        content: Text(
+          'Permanently delete "${user.username}"? This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    try {
+      await _service.deleteUser(user.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('User "${user.username}" deleted')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Delete failed: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.cream,
-      appBar: AppBar(
-        title: Text(
-          'Manage users',
-          style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
+    return AdminPageScaffold(
+      title: 'Manage users',
+      actions: [
+        IconButton(
+          tooltip: _filtersVisible ? 'Hide filters' : 'Show filters',
+          onPressed: () => setState(() => _filtersVisible = !_filtersVisible),
+          icon: Badge(
+            isLabelVisible: _hasActiveFilters,
+            child: Icon(
+              _filtersVisible ? Icons.filter_alt : Icons.filter_alt_outlined,
+            ),
+          ),
         ),
-      ),
+      ],
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _addUser,
         backgroundColor: AppColors.deepGold,
@@ -313,178 +423,301 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
           if (snap.hasError) {
             return Center(child: Text('Error: ${snap.error}'));
           }
-          final users = snap.data ?? [];
-          if (users.isEmpty) {
-            return const Center(child: Text('No registered users yet.'));
-          }
+          final allUsers = snap.data ?? [];
+          final users = _filtered(allUsers);
 
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-            itemCount: users.length,
-            separatorBuilder: (_, i) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              final u = users[index];
-              final showPass = _visiblePasswords.contains(u.id);
-              final passText = u.password.isEmpty
-                  ? '(not stored — change to set)'
-                  : (showPass ? u.password : '••••••••');
-
-              return Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  color: Colors.white,
-                  border: Border.all(
-                    color: AppColors.gold.withValues(alpha: 0.5),
+          return Column(
+            children: [
+              if (_filtersVisible)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: adminPanelDecoration(),
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _nameFilterCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Name contains',
+                            hintText: '%name%',
+                            prefixIcon: Icon(Icons.badge_outlined),
+                            isDense: true,
+                          ),
+                          onChanged: (v) => setState(() => _nameFilter = v),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _usernameFilterCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Username (exact match)',
+                            prefixIcon: Icon(Icons.person_outline),
+                            isDense: true,
+                          ),
+                          onChanged: (v) =>
+                              setState(() => _usernameFilter = v),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _mobileFilterCtrl,
+                          keyboardType: TextInputType.phone,
+                          decoration: const InputDecoration(
+                            labelText: 'Mobile (exact match)',
+                            prefixIcon: Icon(Icons.phone_outlined),
+                            isDense: true,
+                          ),
+                          onChanged: (v) => setState(() => _mobileFilter = v),
+                        ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: _clearFilters,
+                            child: const Text('Clear filters'),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppColors.gold.withValues(alpha: 0.15),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        CircleAvatar(
-                          backgroundColor: AppColors.deepGold,
-                          child: Text(
-                            u.username.isNotEmpty
-                                ? u.username[0].toUpperCase()
-                                : '?',
-                            style: const TextStyle(color: Colors.white),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                u.name.isEmpty ? u.username : u.name,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 15,
-                                ),
-                              ),
-                              Text(
-                                'Username: ${u.username}',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: Colors.black87,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: u.isAdmin
-                                ? AppColors.deepGold
-                                : AppColors.softGoldBg,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: AppColors.gold),
-                          ),
-                          child: Text(
-                            u.roleLabel,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: u.isAdmin
-                                  ? Colors.white
-                                  : AppColors.deepGold,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        const Text(
-                          'Password: ',
-                          style: TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        Expanded(
-                          child: Text(
-                            passText,
-                            style: TextStyle(
-                              fontFamily: u.password.isEmpty ? null : 'monospace',
-                              color: Colors.black87,
-                            ),
-                          ),
-                        ),
-                        if (u.password.isNotEmpty)
-                          IconButton(
-                            tooltip: showPass ? 'Hide' : 'Show',
-                            onPressed: () {
-                              setState(() {
-                                if (showPass) {
-                                  _visiblePasswords.remove(u.id);
-                                } else {
-                                  _visiblePasswords.add(u.id);
-                                }
-                              });
-                            },
-                            icon: Icon(
-                              showPass
-                                  ? Icons.visibility_off
-                                  : Icons.visibility,
-                              color: AppColors.deepGold,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Role type: ${u.roleLabel}',
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    if (u.contact.isNotEmpty)
-                      Text(
-                        'Contact: ${u.contact}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.black54,
-                        ),
+              if (_filtersVisible || _hasActiveFilters)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '${users.length} of ${allUsers.length} users',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Colors.black54,
                       ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () => _editUser(u),
-                            icon: const Icon(Icons.edit_outlined, size: 18),
-                            label: const Text('Edit user'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () => _toggleRole(u),
-                            icon: Icon(
-                              u.isAdmin
-                                  ? Icons.person_outline
-                                  : Icons.admin_panel_settings_outlined,
-                              size: 18,
-                            ),
-                            label: Text(u.isAdmin ? 'Make user' : 'Make admin'),
-                          ),
-                        ),
-                      ],
                     ),
-                  ],
+                  ),
                 ),
-              );
-            },
+              Expanded(
+                child: allUsers.isEmpty
+                    ? const Center(child: Text('No registered users yet.'))
+                    : users.isEmpty
+                        ? const Center(
+                            child: Text('No users match these filters.'),
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+                            itemCount: users.length,
+                            separatorBuilder: (_, i) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, index) {
+                              final u = users[index];
+                              final showPass =
+                                  _visiblePasswords.contains(u.id);
+                              final passText = u.password.isEmpty
+                                  ? '(not stored — change to set)'
+                                  : (showPass ? u.password : '••••••••');
+
+                              return Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  color: Colors.white,
+                                  border: Border.all(
+                                    color:
+                                        AppColors.gold.withValues(alpha: 0.5),
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: AppColors.gold
+                                          .withValues(alpha: 0.15),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 3),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        CircleAvatar(
+                                          backgroundColor: AppColors.deepGold,
+                                          child: Text(
+                                            u.username.isNotEmpty
+                                                ? u.username[0].toUpperCase()
+                                                : '?',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                u.name.isEmpty
+                                                    ? u.username
+                                                    : u.name,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 15,
+                                                ),
+                                              ),
+                                              Text(
+                                                'Username: ${u.username}',
+                                                style: const TextStyle(
+                                                  fontSize: 13,
+                                                  color: Colors.black87,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: u.isAdmin
+                                                ? AppColors.deepGold
+                                                : AppColors.softGoldBg,
+                                            borderRadius:
+                                                BorderRadius.circular(20),
+                                            border: Border.all(
+                                              color: AppColors.gold,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            u.roleLabel,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: u.isAdmin
+                                                  ? Colors.white
+                                                  : AppColors.deepGold,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      children: [
+                                        const Text(
+                                          'Password: ',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Text(
+                                            passText,
+                                            style: TextStyle(
+                                              fontFamily: u.password.isEmpty
+                                                  ? null
+                                                  : 'monospace',
+                                              color: Colors.black87,
+                                            ),
+                                          ),
+                                        ),
+                                        if (u.password.isNotEmpty)
+                                          IconButton(
+                                            tooltip: showPass ? 'Hide' : 'Show',
+                                            onPressed: () {
+                                              setState(() {
+                                                if (showPass) {
+                                                  _visiblePasswords
+                                                      .remove(u.id);
+                                                } else {
+                                                  _visiblePasswords.add(u.id);
+                                                }
+                                              });
+                                            },
+                                            icon: Icon(
+                                              showPass
+                                                  ? Icons.visibility_off
+                                                  : Icons.visibility,
+                                              color: AppColors.deepGold,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Role type: ${u.roleLabel}',
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                    if (u.contact.isNotEmpty)
+                                      Text(
+                                        'Contact: ${u.contact}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.black54,
+                                        ),
+                                      ),
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: OutlinedButton.icon(
+                                            onPressed: () => _editUser(u),
+                                            icon: const Icon(
+                                              Icons.edit_outlined,
+                                              size: 18,
+                                            ),
+                                            label: const Text('Edit user'),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: OutlinedButton.icon(
+                                            onPressed: () => _toggleRole(u),
+                                            icon: Icon(
+                                              u.isAdmin
+                                                  ? Icons.person_outline
+                                                  : Icons
+                                                      .admin_panel_settings_outlined,
+                                              size: 18,
+                                            ),
+                                            label: Text(
+                                              u.isAdmin
+                                                  ? 'Make user'
+                                                  : 'Make admin',
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: OutlinedButton.icon(
+                                        onPressed: () => _deleteUser(u),
+                                        icon: Icon(
+                                          Icons.delete_outline,
+                                          size: 18,
+                                          color: Colors.red.shade700,
+                                        ),
+                                        label: Text(
+                                          'Delete user',
+                                          style: TextStyle(
+                                            color: Colors.red.shade700,
+                                          ),
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          side: BorderSide(
+                                            color: Colors.red.shade300,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+              ),
+            ],
           );
         },
       ),
