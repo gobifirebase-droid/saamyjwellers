@@ -215,7 +215,7 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
                 key: ValueKey('banner-type-$_bannerType'),
-                value: ProductBannerType.bannerChoices.contains(_bannerType)
+                initialValue: ProductBannerType.bannerChoices.contains(_bannerType)
                     ? _bannerType
                     : ProductBannerType.bestSellers,
                 decoration: const InputDecoration(

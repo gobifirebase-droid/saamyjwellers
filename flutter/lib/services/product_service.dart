@@ -244,7 +244,8 @@ class ProductService {
   }
 
   Future<void> setOnlineMode(bool online) async {
-    await saveShopSettings(ShopSettings(onlineMode: online));
+    final current = await getShopSettings();
+    await saveShopSettings(current.copyWith(onlineMode: online));
   }
 
   Future<MetalRates> getRates() async {
@@ -361,16 +362,15 @@ class ProductService {
   }
 
   Future<void> updateProduct(ProductModel product) async {
-    final rates = await getRates();
-    final priced = product.withRecalculatedPrice(rates);
     // Product ID (productCode) is immutable after create.
+    // Save the form values as-is (including manual price when auto-price is off).
     final existing = await _db.collection(_products).doc(product.id).get();
     final existingCode =
         (existing.data()?['productCode'] as String?)?.trim() ?? '';
     final lockedCode =
-        existingCode.isNotEmpty ? existingCode : priced.productCode;
+        existingCode.isNotEmpty ? existingCode : product.productCode;
     await _db.collection(_products).doc(product.id).set({
-      ...priced.toMap(),
+      ...product.toMap(),
       'productCode': lockedCode,
     });
   }

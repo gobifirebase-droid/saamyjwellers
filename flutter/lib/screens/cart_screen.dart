@@ -10,6 +10,7 @@ import '../services/order_service.dart';
 import '../services/product_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/auth_gate.dart';
+import '../widgets/enquiry_form_dialog.dart';
 import '../widgets/product_image.dart';
 import 'login_screen.dart';
 import 'order_success_screen.dart';
@@ -50,29 +51,9 @@ class _CartScreenState extends State<CartScreen> {
 
   Future<void> _showInterestThanks() async {
     if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          'Thank you',
-          style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
-        ),
-        content: const Text(
-          'Thanks for your interest — our sales team will contact you shortly.',
-          style: TextStyle(height: 1.4),
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.deepGold,
-            ),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
-    );
+    final settings = await _productService.getShopSettings();
+    if (!mounted) return;
+    await showEnquirySubmittedDialog(context: context, settings: settings);
   }
 
   Future<void> _submitInterest() async {

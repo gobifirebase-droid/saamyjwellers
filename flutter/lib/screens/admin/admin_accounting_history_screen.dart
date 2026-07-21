@@ -747,6 +747,9 @@ class _AccountingHistoryDetailScreen extends StatelessWidget {
             title: 'Sales',
             count: filtered.sales.length,
             emptyText: 'No sales in this report',
+            subtotal: filtered.sales.isEmpty
+                ? null
+                : currency.format(filtered.filteredSalesTotal),
             children: filtered.sales
                 .map(
                   (s) => _DetailLineItem(
@@ -756,15 +759,15 @@ class _AccountingHistoryDetailScreen extends StatelessWidget {
                   ),
                 )
                 .toList(),
-            subtotal: filtered.sales.isEmpty
-                ? null
-                : currency.format(filtered.filteredSalesTotal),
           ),
           const SizedBox(height: 12),
           _DetailSectionCard(
             title: 'Expenses',
             count: filtered.expenses.length,
             emptyText: 'No expenses in this report',
+            subtotal: filtered.expenses.isEmpty
+                ? null
+                : currency.format(filtered.filteredExpensesTotal),
             children: filtered.expenses
                 .map(
                   (e) => _DetailLineItem(
@@ -773,9 +776,6 @@ class _AccountingHistoryDetailScreen extends StatelessWidget {
                   ),
                 )
                 .toList(),
-            subtotal: filtered.expenses.isEmpty
-                ? null
-                : currency.format(filtered.filteredExpensesTotal),
           ),
         ],
       ),

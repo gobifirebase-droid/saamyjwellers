@@ -5,7 +5,7 @@ import '../../services/product_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/admin_page_scaffold.dart';
 
-/// Admin: turn online ordering on/off.
+/// Admin: online mode + store contact / enquiry email settings.
 class AdminShopSettingsScreen extends StatefulWidget {
   const AdminShopSettingsScreen({super.key});
 
@@ -16,21 +16,84 @@ class AdminShopSettingsScreen extends StatefulWidget {
 
 class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
   final _service = ProductService();
-  bool _saving = false;
+  final _notifyEmailCtrl = TextEditingController();
+  final _contactEmailCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
 
-  Future<void> _setOnline(bool online) async {
+  bool _loading = true;
+  bool _saving = false;
+  bool _onlineMode = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _notifyEmailCtrl.dispose();
+    _contactEmailCtrl.dispose();
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final s = await _service.getShopSettings();
+      if (!mounted) return;
+      setState(() {
+        _onlineMode = s.onlineMode;
+        _notifyEmailCtrl.text = s.enquiryNotifyEmail;
+        _contactEmailCtrl.text = s.storeContactEmail;
+        _phoneCtrl.text = s.storeContactPhone;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to load settings: $e')),
+      );
+    }
+  }
+
+  Future<void> _save() async {
+    final notify = _notifyEmailCtrl.text.trim();
+    final contact = _contactEmailCtrl.text.trim();
+    final phone = _phoneCtrl.text.trim();
+    if (notify.isEmpty || !notify.contains('@')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid enquiry / order email')),
+      );
+      return;
+    }
+    if (contact.isEmpty || !contact.contains('@')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid store contact email')),
+      );
+      return;
+    }
+    if (phone.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter store contact phone')),
+      );
+      return;
+    }
+
     setState(() => _saving = true);
     try {
-      await _service.setOnlineMode(online);
+      await _service.saveShopSettings(
+        ShopSettings(
+          onlineMode: _onlineMode,
+          enquiryNotifyEmail: notify,
+          storeContactEmail: contact,
+          storeContactPhone: phone,
+        ),
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            online
-                ? 'Online mode ON — customers can place orders'
-                : 'Online mode OFF — customers submit interest forms',
-          ),
-        ),
+        const SnackBar(content: Text('Shop settings saved')),
       );
     } catch (e) {
       if (!mounted) return;
@@ -45,65 +108,141 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return AdminPageScaffold(
-      title: 'Online mode',
-      body: StreamBuilder<ShopSettings>(
-        stream: _service.watchShopSettings(),
-        builder: (context, snap) {
-          final settings = snap.data ?? ShopSettings.defaults();
-          final online = settings.onlineMode;
-
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
+      title: 'Shop settings',
+      actions: [
+        TextButton(
+          onPressed: _saving || _loading ? null : _save,
+          child: Text(
+            'Save',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: _saving ? 0.5 : 1),
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Material(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: AppColors.gold.withValues(alpha: 0.45),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: AppColors.gold.withValues(alpha: 0.45),
+                    ),
                   ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SwitchListTile.adaptive(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
                       title: const Text(
                         'Online mode',
                         style: TextStyle(fontWeight: FontWeight.w800),
                       ),
                       subtitle: Text(
-                        online
-                            ? 'ON — Place order / Buy now'
-                            : 'OFF — Collect interest details only',
+                        _onlineMode
+                            ? 'ON — customers can Add / Buy / place orders'
+                            : 'OFF — product cards show Enquire only',
                       ),
-                      value: online,
+                      value: _onlineMode,
                       activeThumbColor: AppColors.deepGold,
-                      onChanged: _saving ? null : _setOnline,
+                      onChanged: _saving
+                          ? null
+                          : (v) => setState(() => _onlineMode = v),
                     ),
-                    if (_saving)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 8),
-                        child: LinearProgressIndicator(),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppColors.gold.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Contact & email',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                        ),
                       ),
-                  ],
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Used for enquiry / order emails and customer-facing contact details.',
+                        style: TextStyle(fontSize: 12, color: Colors.black54),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _notifyEmailCtrl,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          labelText: 'Email for enquiry / order confirmation',
+                          hintText: ShopSettings.defaultEnquiryNotifyEmail,
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _contactEmailCtrl,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          labelText: 'Email for store contact',
+                          hintText: ShopSettings.defaultStoreContactEmail,
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'Phone to contact store',
+                          hintText: ShopSettings.defaultStoreContactPhone,
+                          isDense: true,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                online
-                    ? 'Customers can place orders from the cart. You receive order emails as usual.'
-                    : 'Customers cannot place orders. They fill a short form; you get an email with their details and interested products. They see: “Thanks for your interest — our sales team will contact you shortly.”',
-                style: const TextStyle(
-                  color: Colors.black54,
-                  height: 1.4,
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _saving ? null : _save,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.deepGold,
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  child: _saving
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Save settings'),
                 ),
-              ),
-            ],
-          );
-        },
-      ),
+                const SizedBox(height: 12),
+                Text(
+                  _onlineMode
+                      ? 'Customers can place orders from the cart. Order emails go to the enquiry/order email above.'
+                      : 'Customers see only Enquire on product cards. After submit they are shown store contact email and phone.',
+                  style: const TextStyle(
+                    color: Colors.black54,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }

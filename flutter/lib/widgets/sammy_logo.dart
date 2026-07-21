@@ -117,12 +117,15 @@ class CatalogHeaderBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const barHeight = 124.0;
+    final width = MediaQuery.sizeOf(context).width;
+    final narrow = width < 420;
+    final barHeight = narrow ? 138.0 : 132.0;
+    final crestSize = narrow ? 72.0 : 88.0;
 
     return Container(
       width: double.infinity,
       height: barHeight,
-      padding: const EdgeInsets.fromLTRB(2, 2, 8, 2),
+      padding: const EdgeInsets.fromLTRB(6, 4, 8, 4),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
         gradient: const LinearGradient(
@@ -145,88 +148,104 @@ class CatalogHeaderBar extends StatelessWidget {
           ),
         ],
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+      // Stack keeps brand truly centered; crest / links sit on the sides.
+      child: Stack(
+        alignment: Alignment.center,
         children: [
-          // Crest fills top–bottom of gold header
-          const SizedBox(
-            width: barHeight - 4,
-            height: barHeight - 4,
-            child: BrandCrestMark(fill: true),
-          ),
-          if (isAdmin)
-            IconButton(
-              tooltip: 'Admin mode',
-              onPressed: onAdmin,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-              icon: const Icon(
-                Icons.admin_panel_settings_outlined,
-                color: Colors.white,
-                size: 20,
-              ),
+          // Equal side inset so wordmark stays centered in the full bar.
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: (crestSize + (isAdmin ? 30 : 10))
+                  .clamp(80.0, 120.0),
             ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: Center(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const LogoStyleWordmark(compact: true),
-                    if (isSignedIn &&
-                        (userName?.trim().isNotEmpty ?? false)) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        'Welcome, ${_shortName(userName!)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.95),
-                          fontSize: 9,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.3,
-                          height: 1.0,
-                        ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const LogoStyleWordmark(compact: false),
+                  if (isSignedIn &&
+                      (userName?.trim().isNotEmpty ?? false)) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      'Welcome, ${_shortName(userName!)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.95),
+                        fontSize: narrow ? 13 : 14,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.3,
+                        height: 1.0,
                       ),
-                    ],
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
           ),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              _HeaderLink(
-                label: isSignedIn ? 'Sign out' : 'Sign in',
-                onTap: isSignedIn ? onLogout : onSignIn,
-              ),
-              _HeaderLink(label: 'Contact us', onTap: onContact),
-              _HeaderLink(label: 'About us', onTap: onAbout),
-              IconButton(
-                tooltip: 'Cart',
-                onPressed: onCart,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(
-                  minWidth: 36,
-                  minHeight: 26,
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: crestSize,
+                  height: crestSize,
+                  child: const BrandCrestMark(fill: true),
                 ),
-                icon: Badge(
-                  isLabelVisible: cartCount > 0,
-                  label: Text('$cartCount'),
-                  child: const Icon(
-                    Icons.shopping_cart_outlined,
-                    color: Colors.white,
-                    size: 22,
+                if (isAdmin)
+                  IconButton(
+                    tooltip: 'Admin mode',
+                    onPressed: onAdmin,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 28,
+                      minHeight: 28,
+                    ),
+                    icon: const Icon(
+                      Icons.admin_panel_settings_outlined,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                _HeaderLink(
+                  label: isSignedIn ? 'Sign out' : 'Sign in',
+                  onTap: isSignedIn ? onLogout : onSignIn,
+                ),
+                _HeaderLink(label: 'Contact us', onTap: onContact),
+                _HeaderLink(label: 'About us', onTap: onAbout),
+                IconButton(
+                  tooltip: 'Cart',
+                  onPressed: onCart,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 36,
+                    minHeight: 26,
+                  ),
+                  icon: Badge(
+                    isLabelVisible: cartCount > 0,
+                    label: Text('$cartCount'),
+                    child: const Icon(
+                      Icons.shopping_cart_outlined,
+                      color: Colors.white,
+                      size: 22,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),

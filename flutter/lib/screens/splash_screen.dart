@@ -3,8 +3,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../controllers/auth_controller.dart';
-import '../services/banner_service.dart';
-import '../services/product_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/branded_loading.dart';
 import 'admin/admin_dashboard_screen.dart';
@@ -41,20 +39,9 @@ class _SplashScreenState extends State<SplashScreen>
   Future<void> _boot() async {
     if (!mounted) return;
     final auth = context.read<AuthController>();
-    final products = ProductService();
-    final banners = BannerService();
     await Future.wait([
       auth.restoreSession(),
-      banners.seedIfEmpty(),
-      () async {
-        await products.seedIfEmpty();
-        // One-shot fills only (never clears / never re-seeds after done).
-        await products.addMissingCoinsOnce();
-        await products.addMissingBabyRingsOnce();
-        await products.ensureBabyRingsKidsAudienceOnce();
-        await products.addMissingAntiqueHaramsOnce();
-      }(),
-      Future<void>.delayed(const Duration(milliseconds: 800)),
+      Future<void>.delayed(const Duration(milliseconds: 400)),
     ]);
     if (!mounted) return;
 

@@ -79,7 +79,14 @@ class AppTheme {
         selectedColor: AppColors.deepGold,
         backgroundColor: Colors.white,
         side: BorderSide(color: AppColors.gold.withValues(alpha: 0.5)),
-        labelStyle: GoogleFonts.lato(fontWeight: FontWeight.w600),
+        labelStyle: GoogleFonts.lato(
+          fontWeight: FontWeight.w600,
+          color: AppColors.charcoal,
+        ),
+        secondaryLabelStyle: GoogleFonts.lato(
+          fontWeight: FontWeight.w600,
+          color: Colors.white,
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,

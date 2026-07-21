@@ -3,22 +3,25 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' hide TextDirection;
 import 'package:provider/provider.dart';
 
 import '../controllers/auth_controller.dart';
 import '../controllers/cart_controller.dart';
 import '../models/banner_model.dart';
+import '../models/cart_item.dart';
 import '../models/catalog_display_settings.dart';
 import '../models/product_model.dart';
 import '../models/shop_settings.dart';
 import '../services/banner_service.dart';
+import '../services/order_service.dart';
 import '../services/product_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/auth_gate.dart';
 import '../widgets/banner_marquee.dart';
 import '../widgets/branded_info_dialog.dart';
 import '../widgets/branded_loading.dart';
+import '../widgets/enquiry_form_dialog.dart';
 import '../widgets/product_image.dart';
 import '../widgets/sammy_logo.dart';
 import 'admin/admin_home_screen.dart';
@@ -36,15 +39,17 @@ class CatalogScreen extends StatefulWidget {
 class _CatalogScreenState extends State<CatalogScreen> {
   late final ProductService _productService = ProductService();
   late final BannerService _bannerService = BannerService();
+  late final OrderService _orderService = OrderService();
   Future<void>? _seedFuture;
   bool _adminRedirecting = false;
 
   String _category = 'All';
   String? _bannerTypeFilter;
   RangeValues _weightRange = const RangeValues(0, 2000);
-  bool _filtersExpanded = false;
-  /// UI label "Bestseller" — filters products with bannerType Best Sellers.
-  bool _bestSellerOnly = false;
+  /// Catalog filter sheet: null = all banner types.
+  String? _catalogBannerFilter;
+  /// none | asc | desc
+  String _weightSort = 'none';
   static const int _batchSize = 16;
   int _visibleCount = _batchSize;
   int _filteredLen = 0;
@@ -121,6 +126,54 @@ class _CatalogScreenState extends State<CatalogScreen> {
     );
   }
 
+  Future<void> _enquireProduct(ProductModel product) async {
+    final user = context.read<AuthController>().user;
+    final details = await showEnquiryDetailsDialog(
+      context: context,
+      defaultName: user?.name ?? '',
+      defaultMobile: user?.contact ?? '',
+      productLabel: product.displayProductId,
+    );
+    if (details == null || !mounted) return;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(
+        child: Card(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: CircularProgressIndicator(),
+          ),
+        ),
+      ),
+    );
+
+    try {
+      await _orderService.submitInterest(
+        customerName: details.name,
+        mobileNumber: details.mobile,
+        city: details.city,
+        email: details.email,
+        notes: details.notes,
+        items: [CartItem(product: product)],
+        userId: user?.id,
+        username: user?.username,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(); // loading
+      final settings = await _productService.getShopSettings();
+      if (!mounted) return;
+      await showEnquirySubmittedDialog(context: context, settings: settings);
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop(); // loading
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
+  }
+
   Future<void> _deleteProduct(ProductModel product) async {
     final ok = await confirmDeleteProductDialog(context, product);
     if (!ok || !mounted) return;
@@ -133,6 +186,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   List<ProductModel> _applyFilters(List<ProductModel> products) {
     final bannerFilter = _bannerTypeFilter;
+    final sheetBanner = _catalogBannerFilter;
     return products.where((p) {
       // Home catalog: all products. Banner tap: only matching banner type.
       final bannerOk = bannerFilter == null ||
@@ -141,27 +195,43 @@ class _CatalogScreenState extends State<CatalogScreen> {
           ProductService.categoriesMatch(p.category, _category);
       final weightOk = p.weightGrams >= _weightRange.start &&
           p.weightGrams <= _weightRange.end;
-      final bestSellerOk = !_bestSellerOnly ||
+      final sheetBannerOk = sheetBanner == null ||
           ProductBannerType.normalize(p.bannerType) ==
-              ProductBannerType.bestSellers;
+              ProductBannerType.normalize(sheetBanner);
       if (!bannerOk) return false;
       // In banner mode, skip category/weight — show collection only.
       if (bannerFilter != null) return true;
-      return catOk && weightOk && bestSellerOk;
+      return catOk && weightOk && sheetBannerOk;
     }).toList();
   }
 
-  /// Shuffle once per filter result set so newest uploads are not first.
-  List<ProductModel> _shuffleForDisplay(List<ProductModel> filtered) {
+  /// Order products for display: weight sort when set, else stable shuffle.
+  List<ProductModel> _orderForDisplay(List<ProductModel> filtered) {
+    if (_weightSort == 'asc' || _weightSort == 'desc') {
+      final next = List<ProductModel>.from(filtered);
+      next.sort((a, b) {
+        final cmp = a.weightGrams.compareTo(b.weightGrams);
+        return _weightSort == 'asc' ? cmp : -cmp;
+      });
+      _shuffleKey = null;
+      _shuffledCache = next;
+      return next;
+    }
+
     final key = [
       _category,
       _bannerTypeFilter ?? '',
-      _bestSellerOnly ? '1' : '0',
+      _catalogBannerFilter ?? '',
       '${_weightRange.start}-${_weightRange.end}',
       ...filtered.map((p) => p.id),
     ].join('|');
     if (_shuffleKey == key && _shuffledCache.length == filtered.length) {
-      return _shuffledCache;
+      final byId = {for (final p in filtered) p.id: p};
+      final remapped = [
+        for (final old in _shuffledCache) byId[old.id] ?? old,
+      ];
+      _shuffledCache = remapped;
+      return remapped;
     }
     _shuffleKey = key;
     final next = List<ProductModel>.from(filtered)..shuffle(_shuffleRandom);
@@ -182,10 +252,58 @@ class _CatalogScreenState extends State<CatalogScreen> {
     setState(() {
       _bannerTypeFilter = null;
       _category = 'All';
-      _filtersExpanded = false;
-      _bestSellerOnly = false;
+      _catalogBannerFilter = null;
+      _weightSort = 'none';
       _weightRange = const RangeValues(0, _weightMax);
       _visibleCount = _batchSize;
+    });
+  }
+
+  bool get _hasExtraFilters =>
+      _catalogBannerFilter != null ||
+      _weightRange.start > 0 ||
+      _weightRange.end < _weightMax;
+
+  bool get _hasActiveSort => _weightSort != 'none';
+
+  Future<void> _openCatalogFilters() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return _CatalogFiltersSheet(
+          weightMax: _weightMax,
+          initialWeight: _weightRange,
+          initialBannerType: _catalogBannerFilter,
+          onWeightChanged: (v) {
+            setState(() {
+              _weightRange = v;
+              _resetVisible();
+            });
+          },
+          onBannerTypeChanged: (v) {
+            setState(() {
+              _catalogBannerFilter = v;
+              _resetVisible();
+            });
+          },
+          onReset: () {
+            setState(() {
+              _weightRange = const RangeValues(0, _weightMax);
+              _catalogBannerFilter = null;
+              _resetVisible();
+            });
+          },
+        );
+      },
+    );
+  }
+
+  void _setWeightSort(String sort) {
+    setState(() {
+      _weightSort = sort;
+      _resetVisible();
     });
   }
 
@@ -282,11 +400,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     },
                     onLogout: _logout,
                   ),
-                  const SizedBox(height: 4),
-                  _MetalRatesStrip(
-                    service: _productService,
-                    compact: true,
-                  ),
+                  _RatesScrollMessage(service: _productService),
                 ],
               ),
             ),
@@ -317,7 +431,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                 }
 
                 final all = snap.data ?? [];
-                final filtered = _shuffleForDisplay(_applyFilters(all));
+                final filtered = _orderForDisplay(_applyFilters(all));
                 _filteredLen = filtered.length;
                 final visibleItems = _visibleSlice(filtered);
                 final hasMore = visibleItems.length < filtered.length;
@@ -422,107 +536,23 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       ),
                     ),
                   ] else ...[
-                  const SliverToBoxAdapter(child: SizedBox(height: 10)),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: _SectionLabel(
-                        title: 'Product catalog',
-                        trailing: '${filtered.length} designs',
-                      ),
+                  // Banner scrolls away; category chips stay pinned while products scroll.
+                  SliverPersistentHeader(
+                    pinned: true,
+                    delegate: _PinnedCategoryFilterDelegate(
+                      filteredCount: filtered.length,
+                      selectedCategory: _category,
+                      hasExtraFilters: _hasExtraFilters,
+                      hasActiveSort: _hasActiveSort,
+                      weightSort: _weightSort,
+                      onCategorySelected: (cat) => setState(() {
+                        _category = cat;
+                        _resetVisible();
+                      }),
+                      onOpenFilters: _openCatalogFilters,
+                      onWeightSortChanged: _setWeightSort,
                     ),
                   ),
-                  const SliverToBoxAdapter(child: SizedBox(height: 10)),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: ProductService.categories.map((cat) {
-                          final selected = cat == _category;
-                          return FilterChip(
-                            label: Text(cat),
-                            selected: selected,
-                            showCheckmark: false,
-                            visualDensity: VisualDensity.compact,
-                            materialTapTargetSize:
-                                MaterialTapTargetSize.shrinkWrap,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 0,
-                            ),
-                            labelPadding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                            ),
-                            onSelected: (_) => setState(() {
-                              _category = cat;
-                              _resetVisible();
-                            }),
-                            selectedColor: AppColors.deepGold,
-                            backgroundColor: Colors.white,
-                            side: BorderSide(
-                              color: selected
-                                  ? AppColors.deepGold
-                                  : AppColors.gold.withValues(alpha: 0.45),
-                            ),
-                            labelStyle: TextStyle(
-                              color: selected
-                                  ? Colors.white
-                                  : AppColors.charcoal,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 11,
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                      child: Row(
-                        children: [
-                          TextButton.icon(
-                            onPressed: () => setState(
-                              () => _filtersExpanded = !_filtersExpanded,
-                            ),
-                            icon: Icon(
-                              _filtersExpanded
-                                  ? Icons.expand_less
-                                  : Icons.tune,
-                            ),
-                            label: const Text('Filter by weight'),
-                          ),
-                          const Spacer(),
-                          Text(
-                            '${filtered.length} items',
-                            style: const TextStyle(color: Colors.black54),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (_filtersExpanded)
-                    SliverToBoxAdapter(
-                      child: _FilterPanel(
-                        weightRange: _weightRange,
-                        bestSellerOnly: _bestSellerOnly,
-                        onWeightChanged: (v) => setState(() {
-                          _weightRange = v;
-                          _resetVisible();
-                        }),
-                        onBestSellerChanged: (v) => setState(() {
-                          _bestSellerOnly = v;
-                          _resetVisible();
-                        }),
-                        onReset: () => setState(() {
-                          _weightRange = const RangeValues(0, _weightMax);
-                          _bestSellerOnly = false;
-                          _resetVisible();
-                        }),
-                      ),
-                    ),
                   ],
                   if (filtered.isEmpty)
                     SliverFillRemaining(
@@ -568,15 +598,22 @@ class _CatalogScreenState extends State<CatalogScreen> {
                               (context, index) {
                                 final product = visibleItems[index];
                                 return _ProductCard(
-                                  key: ValueKey(product.id),
+                                  key: ValueKey(
+                                    '${product.id}|${product.description}|'
+                                    '${product.price}|${product.weightGrams}|'
+                                    '${product.imageUrl.length}|'
+                                    '${product.fullImageUrl.length}|'
+                                    '${onlineMode ? 'on' : 'off'}',
+                                  ),
                                   product: product,
                                   rates: rates,
                                   display: display,
+                                  onlineMode: onlineMode,
                                   showEdit: isAdmin,
                                   showDelete: isAdmin,
                                   onAdd: () => _addToCart(product),
                                   onBuy: () => _buyProduct(product),
-                                  buyLabel: onlineMode ? 'Buy' : 'Interest',
+                                  onEnquire: () => _enquireProduct(product),
                                   onEdit: isAdmin
                                       ? () async {
                                           await Navigator.of(context).push(
@@ -803,14 +840,10 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
-class _MetalRatesStrip extends StatelessWidget {
-  const _MetalRatesStrip({
-    required this.service,
-    this.compact = false,
-  });
+class _RatesScrollMessage extends StatelessWidget {
+  const _RatesScrollMessage({required this.service});
 
   final ProductService service;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -820,152 +853,31 @@ class _MetalRatesStrip extends StatelessWidget {
       stream: service.watchRates(),
       builder: (context, snap) {
         final rates = snap.data ?? MetalRates.defaults();
+        final g24 = rates.gold24kPerGram > 0
+            ? rates.gold24kPerGram
+            : rates.gold22kPerGram * 24 / 22;
         final updated =
             DateFormat('dd MMM, hh:mm a').format(rates.updatedAt);
+        final message =
+            "Today's Rate  ·  24ct ${currency.format(g24)}/g  ·  "
+            '22ct ${currency.format(rates.gold22kPerGram)}/g  ·  '
+            '18ct ${currency.format(rates.gold18kPerGram)}/g  ·  '
+            'Silver ${currency.format(rates.silverPerGram)}/g  ·  '
+            'Updated $updated';
 
         return Padding(
-          padding: EdgeInsets.fromLTRB(
-            compact ? 0 : 12,
-            compact ? 0 : 10,
-            compact ? 0 : 12,
-            0,
-          ),
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(compact ? 12 : 16),
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color(0xFF7A6210),
-                  AppColors.deepGold,
-                  AppColors.richGold,
-                ],
+          padding: const EdgeInsets.only(top: 4),
+          child: SizedBox(
+            height: 26,
+            width: double.infinity,
+            child: _ScrollingTextBanner(
+              text: message,
+              style: GoogleFonts.lato(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.deepGold,
+                letterSpacing: 0.2,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.gold.withValues(alpha: 0.28),
-                  blurRadius: compact ? 8 : 14,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-              border: Border.all(
-                color: AppColors.lightGold.withValues(alpha: 0.55),
-              ),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    compact ? 8 : 14,
-                    compact ? 4 : 10,
-                    compact ? 8 : 14,
-                    compact ? 2 : 6,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.trending_up_rounded,
-                        color: AppColors.lightGold,
-                        size: compact ? 13 : 18,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          compact
-                              ? 'TODAY\'S RATE'
-                              : 'TODAY\'S GOLD & SILVER RATE',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.cinzel(
-                            color: Colors.white,
-                            fontSize: compact ? 9 : 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: compact ? 0.6 : 1.2,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        updated,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.8),
-                          fontSize: compact ? 8 : 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: double.infinity,
-                  margin: EdgeInsets.fromLTRB(
-                    compact ? 5 : 8,
-                    0,
-                    compact ? 5 : 8,
-                    compact ? 5 : 8,
-                  ),
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compact ? 4 : 10,
-                    vertical: compact ? 4 : 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(compact ? 8 : 12),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _RateChip(
-                          label: '24ct',
-                          value:
-                              '${currency.format(rates.gold24kPerGram > 0 ? rates.gold24kPerGram : rates.gold22kPerGram * 24 / 22)}/g',
-                          light: true,
-                          compact: compact,
-                        ),
-                      ),
-                      Container(
-                        width: 1,
-                        height: compact ? 22 : 34,
-                        color: Colors.white24,
-                      ),
-                      Expanded(
-                        child: _RateChip(
-                          label: '22ct',
-                          value: '${currency.format(rates.gold22kPerGram)}/g',
-                          light: true,
-                          compact: compact,
-                        ),
-                      ),
-                      Container(
-                        width: 1,
-                        height: compact ? 22 : 34,
-                        color: Colors.white24,
-                      ),
-                      Expanded(
-                        child: _RateChip(
-                          label: '18ct',
-                          value: '${currency.format(rates.gold18kPerGram)}/g',
-                          light: true,
-                          compact: compact,
-                        ),
-                      ),
-                      Container(
-                        width: 1,
-                        height: compact ? 22 : 34,
-                        color: Colors.white24,
-                      ),
-                      Expanded(
-                        child: _RateChip(
-                          label: 'Silver',
-                          value: '${currency.format(rates.silverPerGram)}/g',
-                          light: true,
-                          compact: compact,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
             ),
           ),
         );
@@ -974,126 +886,521 @@ class _MetalRatesStrip extends StatelessWidget {
   }
 }
 
-class _RateChip extends StatelessWidget {
-  const _RateChip({
-    required this.label,
-    required this.value,
-    this.light = false,
-    this.compact = false,
+class _ScrollingTextBanner extends StatefulWidget {
+  const _ScrollingTextBanner({
+    required this.text,
+    required this.style,
   });
 
-  final String label;
-  final String value;
-  final bool light;
-  final bool compact;
+  final String text;
+  final TextStyle style;
+
+  @override
+  State<_ScrollingTextBanner> createState() => _ScrollingTextBannerState();
+}
+
+class _ScrollingTextBannerState extends State<_ScrollingTextBanner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  double _textWidth = 0;
+  double _viewportWidth = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ScrollingTextBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureAndStart());
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _measureAndStart() {
+    if (!mounted || _viewportWidth <= 0) return;
+
+    final painter = TextPainter(
+      text: TextSpan(text: widget.text, style: widget.style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    _textWidth = painter.width;
+
+    // One full loop: text starts just off the right edge and exits left.
+    final distance = _viewportWidth + _textWidth + 40;
+    final seconds = (distance / 55).clamp(12.0, 40.0);
+    _controller
+      ..duration = Duration(milliseconds: (seconds * 1000).round())
+      ..repeat();
+  }
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        if ((width - _viewportWidth).abs() > 0.5) {
+          _viewportWidth = width;
+          WidgetsBinding.instance
+              .addPostFrameCallback((_) => _measureAndStart());
+        }
+
+        return ClipRect(
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, child) {
+              final start = _viewportWidth;
+              final end = -_textWidth - 24;
+              final dx = start + (end - start) * _controller.value;
+              return Stack(
+                children: [
+                  Positioned(
+                    left: dx,
+                    top: 0,
+                    bottom: 0,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: child,
+                    ),
+                  ),
+                ],
+              );
+            },
+            child: Text(
+              widget.text,
+              maxLines: 1,
+              softWrap: false,
+              style: widget.style,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _PinnedCategoryFilterDelegate extends SliverPersistentHeaderDelegate {
+  _PinnedCategoryFilterDelegate({
+    required this.filteredCount,
+    required this.selectedCategory,
+    required this.hasExtraFilters,
+    required this.hasActiveSort,
+    required this.weightSort,
+    required this.onCategorySelected,
+    required this.onOpenFilters,
+    required this.onWeightSortChanged,
+  });
+
+  final int filteredCount;
+  final String selectedCategory;
+  final bool hasExtraFilters;
+  final bool hasActiveSort;
+  final String weightSort;
+  final ValueChanged<String> onCategorySelected;
+  final VoidCallback onOpenFilters;
+  final ValueChanged<String> onWeightSortChanged;
+
+  /// Title + 3-row category chips + Filter/Sort row.
+  static const _extent = 168.0;
+
+  @override
+  double get minExtent => _extent;
+
+  @override
+  double get maxExtent => _extent;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
     return SizedBox(
+      height: maxExtent,
       width: double.infinity,
-      child: Column(
+      child: Material(
+        color: AppColors.softGoldBg,
+        elevation: overlapsContent ? 2 : 0,
+        shadowColor: AppColors.gold.withValues(alpha: 0.25),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _SectionLabel(
+                title: 'Product catalog',
+                trailing: '$filteredCount designs',
+              ),
+              const SizedBox(height: 4),
+              SizedBox(
+                height: 96,
+                child: _CategoryChipBox(
+                  categories: ProductService.categories,
+                  selected: selectedCategory,
+                  onSelected: onCategorySelected,
+                ),
+              ),
+              const SizedBox(height: 4),
+              SizedBox(
+                height: 34,
+                child: Row(
+                  children: [
+                    Badge(
+                      isLabelVisible: hasExtraFilters,
+                      smallSize: 8,
+                      child: OutlinedButton.icon(
+                        onPressed: onOpenFilters,
+                        icon: const Icon(Icons.tune, size: 16),
+                        label: const Text(
+                          'Filter',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.deepGold,
+                          side: BorderSide(
+                            color: AppColors.gold.withValues(alpha: 0.65),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          visualDensity: VisualDensity.compact,
+                          minimumSize: const Size(0, 34),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Badge(
+                      isLabelVisible: hasActiveSort,
+                      smallSize: 8,
+                      child: PopupMenuButton<String>(
+                        tooltip: 'Sort',
+                        initialValue: weightSort,
+                        onSelected: onWeightSortChanged,
+                        offset: const Offset(0, 36),
+                        itemBuilder: (context) => const [
+                          PopupMenuItem(
+                            value: 'none',
+                            child: Text('Default'),
+                          ),
+                          PopupMenuItem(
+                            value: 'asc',
+                            child: Text('Weight: low → high'),
+                          ),
+                          PopupMenuItem(
+                            value: 'desc',
+                            child: Text('Weight: high → low'),
+                          ),
+                        ],
+                        child: Container(
+                          height: 34,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: AppColors.gold.withValues(alpha: 0.65),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.sort,
+                                size: 16,
+                                color: AppColors.deepGold,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                hasActiveSort ? 'Sort ✓' : 'Sort',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.deepGold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _PinnedCategoryFilterDelegate oldDelegate) {
+    return filteredCount != oldDelegate.filteredCount ||
+        selectedCategory != oldDelegate.selectedCategory ||
+        hasExtraFilters != oldDelegate.hasExtraFilters ||
+        hasActiveSort != oldDelegate.hasActiveSort ||
+        weightSort != oldDelegate.weightSort;
+  }
+}
+
+/// Shows all category chips in a wrapping box (up to ~3 rows).
+class _CategoryChipBox extends StatelessWidget {
+  const _CategoryChipBox({
+    required this.categories,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final List<String> categories;
+  final String selected;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedSafe =
+        categories.contains(selected) ? selected : categories.first;
+
+    return Container(
+      width: double.infinity,
+      alignment: Alignment.topLeft,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: AppColors.gold.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
         children: [
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: compact ? 8 : 10,
-              color: light ? AppColors.lightGold : Colors.black54,
-              fontWeight: FontWeight.w600,
+          for (final cat in categories)
+            Material(
+              color: cat == selectedSafe ? AppColors.deepGold : Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color: cat == selectedSafe
+                      ? AppColors.deepGold
+                      : AppColors.gold.withValues(alpha: 0.5),
+                ),
+              ),
+              child: InkWell(
+                onTap: () => onSelected(cat),
+                borderRadius: BorderRadius.circular(16),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  child: Text(
+                    cat,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 10,
+                      color: cat == selectedSafe
+                          ? Colors.white
+                          : AppColors.charcoal,
+                    ),
+                  ),
+                ),
+              ),
             ),
-          ),
-          SizedBox(height: compact ? 0 : 2),
-          Text(
-            value,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: compact ? 9 : 12,
-              fontWeight: FontWeight.w800,
-              color: light ? Colors.white : AppColors.deepGold,
-            ),
-          ),
         ],
       ),
     );
   }
 }
 
-class _FilterPanel extends StatelessWidget {
-  const _FilterPanel({
-    required this.weightRange,
-    required this.bestSellerOnly,
+class _CatalogFiltersSheet extends StatefulWidget {
+  const _CatalogFiltersSheet({
+    required this.weightMax,
+    required this.initialWeight,
+    required this.initialBannerType,
     required this.onWeightChanged,
-    required this.onBestSellerChanged,
+    required this.onBannerTypeChanged,
     required this.onReset,
   });
 
-  final RangeValues weightRange;
-  final bool bestSellerOnly;
+  final double weightMax;
+  final RangeValues initialWeight;
+  final String? initialBannerType;
   final ValueChanged<RangeValues> onWeightChanged;
-  final ValueChanged<bool> onBestSellerChanged;
+  final ValueChanged<String?> onBannerTypeChanged;
   final VoidCallback onReset;
 
   @override
+  State<_CatalogFiltersSheet> createState() => _CatalogFiltersSheetState();
+}
+
+class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
+  late RangeValues _weight;
+  late String? _bannerType;
+
+  @override
+  void initState() {
+    super.initState();
+    _weight = widget.initialWeight;
+    _bannerType = widget.initialBannerType;
+  }
+
+  void _reset() {
+    setState(() {
+      _weight = RangeValues(0, widget.weightMax);
+      _bannerType = null;
+    });
+    widget.onReset();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Text(
-                    'Weight (grams)',
-                    style: TextStyle(fontWeight: FontWeight.w600),
+      padding: EdgeInsets.only(bottom: bottom),
+      child: Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.black26,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
                   ),
-                  const Spacer(),
-                  TextButton(onPressed: onReset, child: const Text('Reset')),
-                ],
-              ),
-              RangeSlider(
-                values: RangeValues(
-                  weightRange.start.clamp(0, _CatalogScreenState._weightMax),
-                  weightRange.end.clamp(0, _CatalogScreenState._weightMax),
                 ),
-                min: 0,
-                max: _CatalogScreenState._weightMax,
-                divisions: 100,
-                labels: RangeLabels(
-                  '${weightRange.start.toStringAsFixed(1)}g',
-                  '${weightRange.end.toStringAsFixed(1)}g',
+                Row(
+                  children: [
+                    Text(
+                      'Filters',
+                      style: GoogleFonts.cinzel(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 18,
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton(onPressed: _reset, child: const Text('Reset')),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
                 ),
-                activeColor: AppColors.gold,
-                onChanged: onWeightChanged,
-              ),
-              Text(
-                '${weightRange.start.toStringAsFixed(1)}g – ${weightRange.end.toStringAsFixed(1)}g',
-                style: const TextStyle(fontSize: 12, color: Colors.black54),
-              ),
-              const SizedBox(height: 4),
-              FilterChip(
-                label: const Text('Bestseller'),
-                selected: bestSellerOnly,
-                showCheckmark: false,
-                onSelected: onBestSellerChanged,
-                selectedColor: AppColors.deepGold,
-                backgroundColor: Colors.white,
-                side: BorderSide(
-                  color: bestSellerOnly
-                      ? AppColors.deepGold
-                      : AppColors.gold.withValues(alpha: 0.45),
+                const SizedBox(height: 4),
+                const Text(
+                  'Weight (grams)',
+                  style: TextStyle(fontWeight: FontWeight.w600),
                 ),
-                labelStyle: TextStyle(
-                  color: bestSellerOnly ? Colors.white : AppColors.charcoal,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
+                RangeSlider(
+                  values: RangeValues(
+                    _weight.start.clamp(0, widget.weightMax),
+                    _weight.end.clamp(0, widget.weightMax),
+                  ),
+                  min: 0,
+                  max: widget.weightMax,
+                  divisions: 100,
+                  labels: RangeLabels(
+                    '${_weight.start.toStringAsFixed(1)}g',
+                    '${_weight.end.toStringAsFixed(1)}g',
+                  ),
+                  activeColor: AppColors.gold,
+                  onChanged: (v) {
+                    setState(() => _weight = v);
+                    widget.onWeightChanged(v);
+                  },
                 ),
-              ),
-            ],
+                Text(
+                  '${_weight.start.toStringAsFixed(1)}g – ${_weight.end.toStringAsFixed(1)}g',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Banner type',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilterChip(
+                      label: const Text('All'),
+                      selected: _bannerType == null,
+                      showCheckmark: false,
+                      onSelected: (_) {
+                        setState(() => _bannerType = null);
+                        widget.onBannerTypeChanged(null);
+                      },
+                      selectedColor: AppColors.deepGold,
+                      backgroundColor: Colors.white,
+                      side: BorderSide(
+                        color: _bannerType == null
+                            ? AppColors.deepGold
+                            : AppColors.gold.withValues(alpha: 0.45),
+                      ),
+                      labelStyle: TextStyle(
+                        color: _bannerType == null
+                            ? Colors.white
+                            : AppColors.charcoal,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                      ),
+                    ),
+                    for (final type in ProductBannerType.bannerChoices)
+                      FilterChip(
+                        label: Text(type),
+                        selected: _bannerType == type,
+                        showCheckmark: false,
+                        onSelected: (_) {
+                          setState(() => _bannerType = type);
+                          widget.onBannerTypeChanged(type);
+                        },
+                        selectedColor: AppColors.deepGold,
+                        backgroundColor: Colors.white,
+                        side: BorderSide(
+                          color: _bannerType == type
+                              ? AppColors.deepGold
+                              : AppColors.gold.withValues(alpha: 0.45),
+                        ),
+                        labelStyle: TextStyle(
+                          color: _bannerType == type
+                              ? Colors.white
+                              : AppColors.charcoal,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.deepGold,
+                    minimumSize: const Size.fromHeight(44),
+                  ),
+                  child: const Text('Done'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1107,9 +1414,10 @@ class _ProductCard extends StatefulWidget {
     required this.product,
     required this.rates,
     required this.display,
+    required this.onlineMode,
     required this.onAdd,
     required this.onBuy,
-    this.buyLabel = 'Buy',
+    required this.onEnquire,
     this.onEdit,
     this.onDelete,
     this.showEdit = false,
@@ -1119,9 +1427,10 @@ class _ProductCard extends StatefulWidget {
   final ProductModel product;
   final MetalRates rates;
   final CatalogDisplaySettings display;
+  final bool onlineMode;
   final VoidCallback onAdd;
   final VoidCallback onBuy;
-  final String buyLabel;
+  final VoidCallback onEnquire;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
   final bool showEdit;
@@ -1145,10 +1454,6 @@ class _ProductCardState extends State<_ProductCard> {
     final total = product.catalogPriceFor(rates, pure24: _priceAs24ct);
     final rateLabel = _priceAs24ct ? '24ct' : '916';
     final showTotal = display.isVisible(CatalogDisplaySettings.total);
-    final detailWeight =
-        (display.visibleCount + (showTotal ? 1 : 0)).clamp(2, 12);
-    final imageFlex = tall ? 7 : (10 - (detailWeight ~/ 3)).clamp(4, 7);
-    final detailFlex = tall ? 4 : (3 + (detailWeight ~/ 3)).clamp(3, 6);
 
     return Container(
       decoration: BoxDecoration(
@@ -1176,7 +1481,6 @@ class _ProductCardState extends State<_ProductCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              flex: imageFlex,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -1267,11 +1571,10 @@ class _ProductCardState extends State<_ProductCard> {
                 ],
               ),
             ),
-            Expanded(
-              flex: detailFlex,
-              child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (display.isVisible(CatalogDisplaySettings.productId))
@@ -1331,72 +1634,71 @@ class _ProductCardState extends State<_ProductCard> {
                       value: ProductBannerType.normalize(product.bannerType),
                     ),
                   if (showTotal) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Total ($rateLabel)',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 12,
-                              color: AppColors.deepGold,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Total ($rateLabel)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12,
+                                color: AppColors.deepGold,
+                              ),
                             ),
                           ),
-                        ),
-                        Text(
-                          '916',
-                          style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w700,
-                            color: _priceAs24ct
-                                ? Colors.black38
-                                : AppColors.deepGold,
-                          ),
-                        ),
-                        SizedBox(
-                          height: 24,
-                          width: 34,
-                          child: Transform.scale(
-                            scale: 0.65,
-                            child: Switch.adaptive(
-                              value: _priceAs24ct,
-                              onChanged: (v) =>
-                                  setState(() => _priceAs24ct = v),
-                              activeThumbColor: AppColors.deepGold,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
+                          Text(
+                            '916',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              color: _priceAs24ct
+                                  ? Colors.black38
+                                  : AppColors.deepGold,
                             ),
                           ),
-                        ),
-                        Text(
-                          '24ct',
-                          style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w700,
-                            color: _priceAs24ct
-                                ? AppColors.deepGold
-                                : Colors.black38,
+                          SizedBox(
+                            height: 24,
+                            width: 34,
+                            child: Transform.scale(
+                              scale: 0.65,
+                              child: Switch.adaptive(
+                                value: _priceAs24ct,
+                                onChanged: (v) =>
+                                    setState(() => _priceAs24ct = v),
+                                activeThumbColor: AppColors.deepGold,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                          Text(
+                            '24ct',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              color: _priceAs24ct
+                                  ? AppColors.deepGold
+                                  : Colors.black38,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  Text(
-                    currency.format(total),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 14,
-                      color: AppColors.deepGold,
+                    Text(
+                      currency.format(total),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 14,
+                        color: AppColors.deepGold,
+                      ),
                     ),
-                  ),
                   ],
-                  const Spacer(),
                   const SizedBox(height: 6),
                   Row(
                     children: [
@@ -1436,40 +1738,58 @@ class _ProductCardState extends State<_ProductCard> {
                         ),
                         const SizedBox(width: 4),
                       ],
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: widget.onAdd,
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 36),
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            side: const BorderSide(color: AppColors.deepGold),
-                          ),
-                          child: const Text(
-                            'Add',
-                            style: TextStyle(fontSize: 11),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: ElevatedButton(
-                          onPressed: widget.onBuy,
-                          style: ElevatedButton.styleFrom(
-                            minimumSize: const Size(0, 36),
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            backgroundColor: AppColors.deepGold,
-                          ),
-                          child: Text(
-                            widget.buyLabel,
-                            style: const TextStyle(fontSize: 11),
+                      if (widget.onlineMode) ...[
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: widget.onAdd,
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 36),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              side: const BorderSide(color: AppColors.deepGold),
+                            ),
+                            child: const Text(
+                              'Add',
+                              style: TextStyle(fontSize: 11),
+                            ),
                           ),
                         ),
-                      ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: widget.onBuy,
+                            style: ElevatedButton.styleFrom(
+                              minimumSize: const Size(0, 36),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              backgroundColor: AppColors.deepGold,
+                            ),
+                            child: const Text(
+                              'Buy',
+                              style: TextStyle(fontSize: 11),
+                            ),
+                          ),
+                        ),
+                      ] else
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: widget.onEnquire,
+                            style: ElevatedButton.styleFrom(
+                              minimumSize: const Size(0, 36),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              backgroundColor: AppColors.deepGold,
+                            ),
+                            child: const Text(
+                              'Enquire',
+                              style: TextStyle(fontSize: 11),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ],
               ),
-            ),
             ),
           ],
         ),

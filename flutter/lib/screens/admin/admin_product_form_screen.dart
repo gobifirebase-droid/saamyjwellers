@@ -103,8 +103,11 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
 
   @override
   void dispose() {
-    _progressTitleNotifier.dispose();
-    _progressSubtitleNotifier.dispose();
+    // Avoid disposing notifiers while the progress dialog still holds listeners.
+    if (!_progressDialogOpen) {
+      _progressTitleNotifier.dispose();
+      _progressSubtitleNotifier.dispose();
+    }
     _codeCtrl.dispose();
     _descCtrl.dispose();
     _weightCtrl.dispose();
@@ -174,8 +177,13 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                 ? [
                     TextButton(
                       onPressed: () {
+                        _enhanceCancelled = true;
                         Navigator.of(ctx).pop();
-                        _cancelEnhance();
+                        if (!mounted) return;
+                        setState(() => _processingImage = false);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Enhance cancelled')),
+                        );
                       },
                       child: const Text('Cancel'),
                     ),
@@ -184,7 +192,9 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
           ),
         );
       },
-    ).whenComplete(() => _progressDialogOpen = false);
+    ).whenComplete(() {
+      _progressDialogOpen = false;
+    });
   }
 
   void _updateProgress({String? title, String? subtitle}) {
@@ -197,9 +207,14 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     }
   }
 
-  void _dismissProgress() {
-    if (!_progressDialogOpen || !mounted) return;
-    Navigator.of(context, rootNavigator: true).pop();
+  Future<void> _dismissProgress() async {
+    if (!_progressDialogOpen) return;
+    if (mounted) {
+      Navigator.of(context, rootNavigator: true).pop();
+    }
+    // Let the dialog route finish teardown before disposing listeners / page.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await WidgetsBinding.instance.endOfFrame;
   }
 
   Future<void> _pickImage() async {
@@ -236,9 +251,9 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
         mode,
         fullLength: ProductService.isFullLengthCategory(_category),
       );
-      if (mounted) _dismissProgress();
+      await _dismissProgress();
       if (!mounted || _enhanceCancelled) {
-        setState(() => _processingImage = false);
+        if (mounted) setState(() => _processingImage = false);
         return;
       }
       setState(() {
@@ -251,11 +266,13 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
       await _openCropper();
     } on EnhanceCancelledException {
       if (!mounted) return;
-      _dismissProgress();
+      await _dismissProgress();
+      if (!mounted) return;
       setState(() => _processingImage = false);
     } on UnsupportedImageFormatException catch (e) {
       if (!mounted) return;
-      _dismissProgress();
+      await _dismissProgress();
+      if (!mounted) return;
       setState(() => _processingImage = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -265,7 +282,8 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      _dismissProgress();
+      await _dismissProgress();
+      if (!mounted) return;
       setState(() => _processingImage = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -280,7 +298,9 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
 
   void _cancelEnhance() {
     _enhanceCancelled = true;
-    _dismissProgress();
+    if (_progressDialogOpen && mounted) {
+      Navigator.of(context, rootNavigator: true).pop();
+    }
     if (!mounted) return;
     setState(() => _processingImage = false);
     ScaffoldMessenger.of(context).showSnackBar(
@@ -321,7 +341,8 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
       await _yieldForUi();
       final fullReady = await compressFullPreviewForFirestore(fullBeforeCrop);
       if (!mounted) return;
-      _dismissProgress();
+      await _dismissProgress();
+      if (!mounted) return;
       setState(() {
         _pendingBytes = ready;
         _fullImageBytes = fullReady;
@@ -331,7 +352,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
         const SnackBar(content: Text('Image ready for save')),
       );
     } catch (e) {
-      _dismissProgress();
+      await _dismissProgress();
       if (!mounted) return;
       setState(() {
         _fullImageBytes = fullBeforeCrop;
@@ -463,16 +484,14 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
         await _service.createProduct(product);
       }
 
-      _dismissProgress();
+      await _dismissProgress();
       if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      final message = _isEdit ? 'Product updated' : 'Product added';
       Navigator.of(context).pop(true);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_isEdit ? 'Product updated' : 'Product added'),
-        ),
-      );
+      messenger.showSnackBar(SnackBar(content: Text(message)));
     } catch (e) {
-      _dismissProgress();
+      await _dismissProgress();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -532,7 +551,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
               // Category first — drives catalog image box size (necklace/chain = tall).
               DropdownButtonFormField<String>(
                 key: ValueKey('category-$_category'),
-                value: ProductService.adminCategories.contains(_category)
+                initialValue: ProductService.adminCategories.contains(_category)
                     ? _category
                     : ProductService.adminCategories.first,
                 decoration: const InputDecoration(
@@ -869,7 +888,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
               if (!_isCoinCategory) ...[
                 DropdownButtonFormField<String>(
                   key: ValueKey('for-$_forAudience'),
-                  value: ProductAudience.values
+                  initialValue: ProductAudience.values
                           .map((a) => a.code)
                           .contains(_forAudience)
                       ? _forAudience
@@ -894,7 +913,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
               ],
               DropdownButtonFormField<String>(
                 key: ValueKey('banner-$_bannerType'),
-                value: ProductBannerType.productChoices.contains(_bannerType)
+                initialValue: ProductBannerType.productChoices.contains(_bannerType)
                     ? _bannerType
                     : ProductBannerType.normal,
                 decoration: const InputDecoration(
@@ -999,7 +1018,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
               DropdownButtonFormField<String>(
                 key: ValueKey('metal-$_metal'),
                 isExpanded: true,
-                value: (_metal == 'Gold' || _metal == 'Silver')
+                initialValue: (_metal == 'Gold' || _metal == 'Silver')
                     ? _metal
                     : 'Gold',
                 decoration: const InputDecoration(labelText: 'Metal'),
@@ -1020,7 +1039,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
               DropdownButtonFormField<String>(
                 key: ValueKey('purity-$_purity'),
                 isExpanded: true,
-                value: ProductService.purityOptions.contains(_purity)
+                initialValue: ProductService.purityOptions.contains(_purity)
                     ? _purity
                     : ProductPurity.hallmark916,
                 decoration: const InputDecoration(
@@ -1104,17 +1123,20 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Auto price from live rate + purity'),
-                subtitle: const Text(
-                  '(rate × wt) + wastage% of (rate × wt) + making',
+              Material(
+                color: Colors.transparent,
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Auto price from live rate + purity'),
+                  subtitle: const Text(
+                    '(rate × wt) + wastage% of (rate × wt) + making',
+                  ),
+                  value: _autoPrice,
+                  onChanged: (v) {
+                    setState(() => _autoPrice = v);
+                    if (v) _recalcPrice();
+                  },
                 ),
-                value: _autoPrice,
-                onChanged: (v) {
-                  setState(() => _autoPrice = v);
-                  if (v) _recalcPrice();
-                },
               ),
               TextFormField(
                 controller: _priceCtrl,

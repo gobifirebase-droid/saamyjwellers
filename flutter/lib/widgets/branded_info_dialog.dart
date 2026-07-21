@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../models/shop_settings.dart';
+import '../services/product_service.dart';
 import '../theme/app_theme.dart';
 import 'sammy_logo.dart';
 
@@ -165,20 +167,32 @@ class ContactInfoBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        _InfoTile(
-          icon: Icons.location_on_outlined,
-          title: 'Visit us',
-          detail: '202 Alagar kovil road,\nMelur, Madurai 625106',
-        ),
-        const SizedBox(height: 12),
-        _InfoTile(
-          icon: Icons.phone_outlined,
-          title: 'Call us',
-          detail: '0452 2415267',
-        ),
-      ],
+    return StreamBuilder<ShopSettings>(
+      stream: ProductService().watchShopSettings(),
+      builder: (context, snap) {
+        final settings = snap.data ?? ShopSettings.defaults();
+        return Column(
+          children: [
+            _InfoTile(
+              icon: Icons.location_on_outlined,
+              title: 'Visit us',
+              detail: '202 Alagar kovil road,\nMelur, Madurai 625106',
+            ),
+            const SizedBox(height: 12),
+            _InfoTile(
+              icon: Icons.phone_outlined,
+              title: 'Call us',
+              detail: settings.storeContactPhone,
+            ),
+            const SizedBox(height: 12),
+            _InfoTile(
+              icon: Icons.email_outlined,
+              title: 'Email us',
+              detail: settings.storeContactEmail,
+            ),
+          ],
+        );
+      },
     );
   }
 }

@@ -4,15 +4,21 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
 import '../models/cart_item.dart';
+import '../models/shop_settings.dart';
 
-/// Sends order emails to the shop inbox (no payment gateway).
-/// Uses FormSubmit — confirm gobifirebase@gmail.com once on first order.
+/// Sends order / enquiry emails to the configured shop inbox (no payment gateway).
+/// Uses FormSubmit — confirm the notify email once on first send.
 class OrderEmailService {
-  static const shopEmail = 'gobifirebase@gmail.com';
-  static const _endpoint =
-      'https://formsubmit.co/ajax/$shopEmail';
+  static const defaultShopEmail = ShopSettings.defaultEnquiryNotifyEmail;
 
-  Future<void> sendOrderPlacedEmail(OrderModel order) async {
+  String _endpointFor(String email) =>
+      'https://formsubmit.co/ajax/${email.trim()}';
+
+  Future<void> sendOrderPlacedEmail(
+    OrderModel order, {
+    String? notifyEmail,
+  }) async {
+    final to = (notifyEmail ?? defaultShopEmail).trim();
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
     final dateFmt = DateFormat('dd MMM yyyy, hh:mm a');
 
@@ -54,7 +60,7 @@ Amount due (pay at store): ${currency.format(order.paidAmount)}
 
     final response = await http
         .post(
-          Uri.parse(_endpoint),
+          Uri.parse(_endpointFor(to)),
           headers: const {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
@@ -88,7 +94,7 @@ Amount due (pay at store): ${currency.format(order.paidAmount)}
     }
   }
 
-  /// Interest / enquiry email when online ordering is off.
+  /// Enquiry email when online ordering is off.
   Future<void> sendInterestEmail({
     required String enquiryId,
     required String customerName,
@@ -97,7 +103,9 @@ Amount due (pay at store): ${currency.format(order.paidAmount)}
     required String city,
     required String notes,
     required List<CartItem> items,
+    String? notifyEmail,
   }) async {
+    final to = (notifyEmail ?? defaultShopEmail).trim();
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
     final dateFmt = DateFormat('dd MMM yyyy, hh:mm a');
 
@@ -118,7 +126,7 @@ Amount due (pay at store): ${currency.format(order.paidAmount)}
         items.fold<double>(0, (acc, item) => acc + item.linePaidTotal);
 
     final body = '''
-Product interest — Saamy Jewellers (Online orders OFF)
+Product enquiry — Saamy Jewellers (Online orders OFF)
 
 Enquiry ID: $enquiryId
 Submitted at: ${dateFmt.format(DateTime.now())}
@@ -138,14 +146,14 @@ Please contact the customer shortly.
 
     final response = await http
         .post(
-          Uri.parse(_endpoint),
+          Uri.parse(_endpointFor(to)),
           headers: const {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
           },
           body: jsonEncode({
             '_subject':
-                'Saamy Jewellers — Product interest $enquiryId',
+                'Saamy Jewellers — Product enquiry $enquiryId',
             '_template': 'table',
             '_captcha': 'false',
             'enquiry_id': enquiryId,

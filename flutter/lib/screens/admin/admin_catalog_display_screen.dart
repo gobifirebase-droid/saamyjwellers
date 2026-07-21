@@ -111,12 +111,11 @@ class _AdminCatalogDisplayScreenState extends State<AdminCatalogDisplayScreen> {
                   ),
                 ],
                 const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
+                Material(
+                  color: Colors.white,
+                  shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
+                    side: BorderSide(
                       color: AppColors.gold.withValues(alpha: 0.45),
                     ),
                   ),

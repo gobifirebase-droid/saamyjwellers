@@ -9,6 +9,7 @@ import '../catalog_screen.dart';
 import 'admin_accounting_screen.dart';
 import 'admin_banners_screen.dart';
 import 'admin_catalog_display_screen.dart';
+import 'admin_enquiries_screen.dart';
 import 'admin_orders_screen.dart';
 import 'admin_products_screen.dart';
 import 'admin_rate_history_screen.dart';
@@ -40,34 +41,19 @@ class AdminDashboardScreen extends StatelessWidget {
 
   int _columnsForWidth(double width) {
     if (width >= 1100) return 4;
-    return 3; // 9 tiles → 3 rows on phone and tablet
+    if (width >= 600) return 3;
+    return 2; // phone: fewer columns → taller tiles, no overflow
   }
 
-  _DashboardLayout _layoutFor(
-    double width,
-    double height,
-    int itemCount,
-  ) {
-    const horizontalPad = 16.0;
-    const gridSpacing = 10.0;
-    const headerBlock = 48.0;
-    const bottomPad = 12.0;
-
+  _DashboardLayout _layoutFor(double width) {
     final cols = _columnsForWidth(width);
-    final rows = (itemCount / cols).ceil();
-    final gridWidth = width - horizontalPad * 2;
-    final tileWidth =
-        (gridWidth - gridSpacing * (cols - 1)) / cols;
-    final gridHeight = height - headerBlock - bottomPad;
-    final tileHeight =
-        (gridHeight - gridSpacing * (rows - 1)) / rows;
-    final aspectRatio = tileWidth / tileHeight;
-
+    // Fixed aspect keeps tile content readable; grid scrolls if needed.
+    final aspectRatio = width < 400 ? 0.92 : (width < 700 ? 1.05 : 1.15);
     return _DashboardLayout(
       columns: cols,
-      aspectRatio: aspectRatio.clamp(0.85, 1.6),
-      compact: tileHeight < 118,
-      tight: tileHeight < 96,
+      aspectRatio: aspectRatio,
+      compact: width < 700,
+      tight: width < 400,
     );
   }
 
@@ -102,6 +88,14 @@ class AdminDashboardScreen extends StatelessWidget {
         subtitle: 'Orders & payment',
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const AdminOrdersScreen()),
+        ),
+      ),
+      _AdminAction(
+        icon: Icons.contact_mail_outlined,
+        title: 'Enquiries',
+        subtitle: 'Offline product enquiries',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminEnquiriesScreen()),
         ),
       ),
       _AdminAction(
@@ -164,81 +158,145 @@ class AdminDashboardScreen extends StatelessWidget {
           bottom: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-            child: Container(
-              height: 64,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                gradient: const LinearGradient(
-                  colors: [
-                    Color(0xFF7A6210),
-                    AppColors.deepGold,
-                    AppColors.richGold,
-                  ],
-                ),
-                border: Border.all(
-                  color: AppColors.lightGold.withValues(alpha: 0.55),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.gold.withValues(alpha: 0.28),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
+            child: LayoutBuilder(
+              builder: (context, barConstraints) {
+                final narrow = barConstraints.maxWidth < 420;
+                final crestSize = narrow ? 40.0 : 48.0;
+                return Container(
+                  height: 64,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: narrow ? 8 : 10,
+                    vertical: 4,
                   ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  const BrandCrestMark(size: 48, fill: false),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Admin Panel',
-                          style: GoogleFonts.cinzel(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    gradient: const LinearGradient(
+                      colors: [
+                        Color(0xFF7A6210),
+                        AppColors.deepGold,
+                        AppColors.richGold,
+                      ],
+                    ),
+                    border: Border.all(
+                      color: AppColors.lightGold.withValues(alpha: 0.55),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.gold.withValues(alpha: 0.28),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      BrandCrestMark(size: crestSize, fill: false),
+                      SizedBox(width: narrow ? 6 : 10),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Admin Panel',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.cinzel(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: narrow ? 14 : 16,
+                                letterSpacing: 1,
+                              ),
+                            ),
+                            Text(
+                              user == null
+                                  ? 'Saamy Jewellers'
+                                  : 'Hi, ${user.name}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                fontSize: narrow ? 11 : 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (narrow) ...[
+                        IconButton(
+                          tooltip: 'User mode',
+                          onPressed: () => _switchToUserMode(context),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
+                          ),
+                          icon: const Icon(
+                            Icons.storefront_outlined,
                             color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 16,
-                            letterSpacing: 1,
+                            size: 22,
                           ),
                         ),
-                        Text(
-                          user == null ? 'Saamy Jewellers' : 'Hi, ${user.name}',
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.85),
-                            fontSize: 12,
+                        IconButton(
+                          tooltip: 'Sign out',
+                          onPressed: () => _logout(context),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
+                          ),
+                          icon: const Icon(
+                            Icons.logout,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                      ] else ...[
+                        TextButton(
+                          onPressed: () => _switchToUserMode(context),
+                          style: TextButton.styleFrom(
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                          ),
+                          child: Text(
+                            'User mode',
+                            style: GoogleFonts.cinzel(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => _logout(context),
+                          style: TextButton.styleFrom(
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                          ),
+                          child: Text(
+                            'Sign out',
+                            style: GoogleFonts.cinzel(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                            ),
                           ),
                         ),
                       ],
-                    ),
+                    ],
                   ),
-                  TextButton(
-                    onPressed: () => _switchToUserMode(context),
-                    child: Text(
-                      'User mode',
-                      style: GoogleFonts.cinzel(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => _logout(context),
-                    child: Text(
-                      'Sign out',
-                      style: GoogleFonts.cinzel(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                );
+              },
             ),
           ),
         ),
@@ -257,11 +315,7 @@ class AdminDashboardScreen extends StatelessWidget {
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final layout = _layoutFor(
-              constraints.maxWidth,
-              constraints.maxHeight,
-              items.length,
-            );
+            final layout = _layoutFor(constraints.maxWidth);
             return Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
               child: Column(
@@ -269,6 +323,8 @@ class AdminDashboardScreen extends StatelessWidget {
                 children: [
                   Text(
                     'Store management',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.cinzel(
                       fontSize: layout.compact ? 17 : 19,
                       fontWeight: FontWeight.w700,
@@ -279,6 +335,8 @@ class AdminDashboardScreen extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     'Choose a section to manage your store.',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: Colors.black.withValues(alpha: 0.55),
                       fontSize: layout.compact ? 11 : 12,
@@ -287,7 +345,7 @@ class AdminDashboardScreen extends StatelessWidget {
                   const SizedBox(height: 8),
                   Expanded(
                     child: GridView.builder(
-                      physics: const NeverScrollableScrollPhysics(),
+                      physics: const BouncingScrollPhysics(),
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: layout.columns,
                         mainAxisSpacing: 10,
@@ -386,67 +444,82 @@ class _AdminGridButton extends StatelessWidget {
               ),
             ],
           ),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: tight ? 6 : 8,
-              vertical: tight ? 6 : 8,
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: iconSize,
-                  height: iconSize,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Color(0xFF7A6210),
-                        AppColors.deepGold,
-                        AppColors.richGold,
+          child: LayoutBuilder(
+            builder: (context, tileConstraints) {
+              return Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: tight ? 6 : 8,
+                  vertical: tight ? 6 : 8,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(
+                    width: tileConstraints.maxWidth - (tight ? 12 : 16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: iconSize,
+                          height: iconSize,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color(0xFF7A6210),
+                                AppColors.deepGold,
+                                AppColors.richGold,
+                              ],
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppColors.deepGold.withValues(alpha: 0.3),
+                                blurRadius: 6,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Icon(
+                            action.icon,
+                            color: Colors.white,
+                            size: iconGlyph,
+                          ),
+                        ),
+                        SizedBox(height: gap),
+                        Text(
+                          action.title,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.cinzel(
+                            fontWeight: FontWeight.w700,
+                            fontSize: titleSize,
+                            color: AppColors.charcoal,
+                            height: 1.15,
+                          ),
+                        ),
+                        if (!tight) ...[
+                          SizedBox(height: gap / 2),
+                          Text(
+                            action.subtitle,
+                            textAlign: TextAlign.center,
+                            maxLines: compact ? 1 : 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: subtitleSize,
+                              color: Colors.black.withValues(alpha: 0.55),
+                              height: 1.15,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.deepGold.withValues(alpha: 0.3),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Icon(action.icon, color: Colors.white, size: iconGlyph),
-                ),
-                SizedBox(height: gap),
-                Text(
-                  action.title,
-                  textAlign: TextAlign.center,
-                  maxLines: tight ? 1 : 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.cinzel(
-                    fontWeight: FontWeight.w700,
-                    fontSize: titleSize,
-                    color: AppColors.charcoal,
-                    height: 1.15,
                   ),
                 ),
-                if (!tight) ...[
-                  SizedBox(height: gap / 2),
-                  Text(
-                    action.subtitle,
-                    textAlign: TextAlign.center,
-                    maxLines: compact ? 1 : 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: subtitleSize,
-                      color: Colors.black.withValues(alpha: 0.55),
-                      height: 1.15,
-                    ),
-                  ),
-                ],
-              ],
-            ),
+              );
+            },
           ),
         ),
       ),

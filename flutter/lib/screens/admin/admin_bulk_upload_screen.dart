@@ -30,7 +30,7 @@ class _AdminBulkUploadScreenState extends State<AdminBulkUploadScreen> {
   String _category = ProductService.adminCategories.first;
   String _forAudience = ProductAudience.both.code;
   String _bannerType = ProductBannerType.normal;
-  String _metal = 'Gold';
+  final String _metal = 'Gold';
   String _purity = ProductPurity.hallmark916;
 
   List<BulkFolderImage> _images = const [];
@@ -299,7 +299,7 @@ class _AdminBulkUploadScreenState extends State<AdminBulkUploadScreen> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: ProductService.adminCategories.contains(_category)
+                  initialValue: ProductService.adminCategories.contains(_category)
                       ? _category
                       : ProductService.adminCategories.first,
                   decoration: const InputDecoration(labelText: 'Category *'),
@@ -318,7 +318,7 @@ class _AdminBulkUploadScreenState extends State<AdminBulkUploadScreen> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: ProductAudience.values
+                  initialValue: ProductAudience.values
                           .map((a) => a.code)
                           .contains(_forAudience)
                       ? _forAudience
@@ -420,7 +420,7 @@ class _AdminBulkUploadScreenState extends State<AdminBulkUploadScreen> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   isExpanded: true,
-                  value: ProductService.purityOptions.contains(_purity)
+                  initialValue: ProductService.purityOptions.contains(_purity)
                       ? _purity
                       : ProductPurity.hallmark916,
                   decoration: const InputDecoration(labelText: 'Purity *'),
@@ -445,7 +445,7 @@ class _AdminBulkUploadScreenState extends State<AdminBulkUploadScreen> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: ProductBannerType.productChoices.contains(_bannerType)
+                  initialValue: ProductBannerType.productChoices.contains(_bannerType)
                       ? _bannerType
                       : ProductBannerType.normal,
                   decoration: const InputDecoration(labelText: 'Banner type'),

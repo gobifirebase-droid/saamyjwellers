@@ -367,10 +367,20 @@ class _FiltersBar extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: _CaratFilter.values.map((c) {
+                final selected = caratFilter == c;
                 return ChoiceChip(
                   label: Text(c.label),
-                  selected: caratFilter == c,
+                  selected: selected,
                   onSelected: (_) => onCaratFilter(c),
+                  selectedColor: AppColors.deepGold,
+                  backgroundColor: Colors.white,
+                  side: BorderSide(
+                    color: AppColors.gold.withValues(alpha: 0.55),
+                  ),
+                  labelStyle: TextStyle(
+                    color: selected ? Colors.white : AppColors.charcoal,
+                    fontWeight: FontWeight.w600,
+                  ),
                 );
               }).toList(),
             ),
@@ -384,33 +394,101 @@ class _FiltersBar extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
-                ChoiceChip(
-                  label: const Text('All'),
-                  selected:
-                      dateFilter == _DateRangeFilter.all && customRange == null,
-                  onSelected: (_) {
-                    onClearCustomDates();
-                    onDateFilter(_DateRangeFilter.all);
+                Builder(
+                  builder: (context) {
+                    final selected = dateFilter == _DateRangeFilter.all &&
+                        customRange == null;
+                    return ChoiceChip(
+                      label: const Text('All'),
+                      selected: selected,
+                      onSelected: (_) {
+                        onClearCustomDates();
+                        onDateFilter(_DateRangeFilter.all);
+                      },
+                      selectedColor: AppColors.deepGold,
+                      backgroundColor: Colors.white,
+                      side: BorderSide(
+                        color: AppColors.gold.withValues(alpha: 0.55),
+                      ),
+                      labelStyle: TextStyle(
+                        color: selected ? Colors.white : AppColors.charcoal,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    );
                   },
                 ),
-                ChoiceChip(
-                  label: const Text('Last week'),
-                  selected: dateFilter == _DateRangeFilter.lastWeek,
-                  onSelected: (_) => onDateFilter(_DateRangeFilter.lastWeek),
+                Builder(
+                  builder: (context) {
+                    final selected = dateFilter == _DateRangeFilter.lastWeek;
+                    return ChoiceChip(
+                      label: const Text('Last week'),
+                      selected: selected,
+                      onSelected: (_) =>
+                          onDateFilter(_DateRangeFilter.lastWeek),
+                      selectedColor: AppColors.deepGold,
+                      backgroundColor: Colors.white,
+                      side: BorderSide(
+                        color: AppColors.gold.withValues(alpha: 0.55),
+                      ),
+                      labelStyle: TextStyle(
+                        color: selected ? Colors.white : AppColors.charcoal,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    );
+                  },
                 ),
-                ChoiceChip(
-                  label: const Text('Last month'),
-                  selected: dateFilter == _DateRangeFilter.lastMonth,
-                  onSelected: (_) => onDateFilter(_DateRangeFilter.lastMonth),
+                Builder(
+                  builder: (context) {
+                    final selected = dateFilter == _DateRangeFilter.lastMonth;
+                    return ChoiceChip(
+                      label: const Text('Last month'),
+                      selected: selected,
+                      onSelected: (_) =>
+                          onDateFilter(_DateRangeFilter.lastMonth),
+                      selectedColor: AppColors.deepGold,
+                      backgroundColor: Colors.white,
+                      side: BorderSide(
+                        color: AppColors.gold.withValues(alpha: 0.55),
+                      ),
+                      labelStyle: TextStyle(
+                        color: selected ? Colors.white : AppColors.charcoal,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    );
+                  },
                 ),
                 ActionChip(
-                  avatar: const Icon(Icons.date_range, size: 16),
-                  label: Text(rangeLabel ?? 'Custom dates'),
+                  avatar: Icon(
+                    Icons.date_range,
+                    size: 16,
+                    color: AppColors.charcoal,
+                  ),
+                  label: Text(
+                    rangeLabel ?? 'Custom dates',
+                    style: const TextStyle(
+                      color: AppColors.charcoal,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  backgroundColor: Colors.white,
+                  side: BorderSide(
+                    color: AppColors.gold.withValues(alpha: 0.55),
+                  ),
                   onPressed: onPickDates,
                 ),
                 if (customRange != null)
                   ActionChip(
-                    label: const Text('Clear dates'),
+                    label: const Text(
+                      'Clear dates',
+                      style: TextStyle(
+                        color: AppColors.charcoal,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    backgroundColor: Colors.white,
+                    side: BorderSide(
+                      color: AppColors.gold.withValues(alpha: 0.55),
+                    ),
                     onPressed: onClearCustomDates,
                   ),
               ],
@@ -429,8 +507,17 @@ class _FiltersBar extends StatelessWidget {
                     key: ValueKey(rateOp),
                     initialValue: rateOp,
                     isExpanded: true,
+                    style: const TextStyle(
+                      color: AppColors.charcoal,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    dropdownColor: Colors.white,
+                    iconEnabledColor: AppColors.charcoal,
                     decoration: const InputDecoration(
                       isDense: true,
+                      filled: true,
+                      fillColor: Colors.white,
                       contentPadding: EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 10,
@@ -440,7 +527,12 @@ class _FiltersBar extends StatelessWidget {
                         .map(
                           (op) => DropdownMenuItem(
                             value: op,
-                            child: Text(op.label),
+                            child: Text(
+                              op.label,
+                              style: const TextStyle(
+                                color: AppColors.charcoal,
+                              ),
+                            ),
                           ),
                         )
                         .toList(),
@@ -457,11 +549,16 @@ class _FiltersBar extends StatelessWidget {
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
+                    style: const TextStyle(color: AppColors.charcoal),
                     onChanged: onRateChanged,
                     decoration: const InputDecoration(
                       isDense: true,
+                      filled: true,
+                      fillColor: Colors.white,
                       hintText: '₹ per gram',
+                      hintStyle: TextStyle(color: Colors.black45),
                       prefixText: '₹ ',
+                      prefixStyle: TextStyle(color: AppColors.charcoal),
                       contentPadding: EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 12,
