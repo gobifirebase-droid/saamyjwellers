@@ -1,10 +1,44 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // MVP rules: open access for custom username/password auth.
-    // Tighten these before production (use Firebase Auth).
+    // =========================================================================
+    // TEMPORARY — keeps the current custom-login app working.
+    // REPLACE with the Auth-based rules in SECURITY.md before Play / App Store.
+    // Open rules are NOT safe for public release.
+    // =========================================================================
     match /{document=**} {
       allow read, write: if true;
     }
+
+    // --- Production template (uncomment AFTER Firebase Auth + admin claims) ---
+    //
+    // function isSignedIn() { return request.auth != null; }
+    // function isAdmin() {
+    //   return isSignedIn() && request.auth.token.admin == true;
+    // }
+    // match /products/{id} {
+    //   allow read: if true;
+    //   allow write: if isAdmin();
+    // }
+    // match /users/{id} {
+    //   allow read: if isAdmin() || (isSignedIn() && request.auth.uid == id);
+    //   allow create: if true;
+    //   allow update, delete: if isAdmin();
+    // }
+    // match /orders/{id} {
+    //   allow create: if true;
+    //   allow read, update, delete: if isAdmin();
+    // }
+    // match /enquiries/{id} {
+    //   allow create: if true;
+    //   allow read, update, delete: if isAdmin();
+    // }
+    // match /rates/{id} { allow read: if true; allow write: if isAdmin(); }
+    // match /banners/{id} { allow read: if true; allow write: if isAdmin(); }
+    // match /shopSettings/{id} { allow read: if true; allow write: if isAdmin(); }
+    // match /catalogDisplaySettings/{id} {
+    //   allow read: if true; allow write: if isAdmin();
+    // }
+    // match /accounting/{document=**} { allow read, write: if isAdmin(); }
   }
 }

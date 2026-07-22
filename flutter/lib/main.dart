@@ -8,6 +8,7 @@ import 'firebase_options.dart';
 import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
 import 'widgets/branded_loading.dart';
+import 'widgets/sammy_logo.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,6 +26,7 @@ class _AppBootstrap extends StatefulWidget {
 class _AppBootstrapState extends State<_AppBootstrap> {
   bool _ready = false;
   Object? _error;
+  final _logoPrecacheKey = GlobalKey();
 
   @override
   void initState() {
@@ -68,8 +70,19 @@ class _AppBootstrapState extends State<_AppBootstrap> {
       return MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
-        home: const Scaffold(
-          body: BrandedLoading(message: 'Loading...'),
+        home: Scaffold(
+          body: Builder(
+            key: _logoPrecacheKey,
+            builder: (context) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                precacheImage(
+                  const AssetImage(BrandLogoMark.assetPath),
+                  context,
+                );
+              });
+              return const BrandedLoading(message: 'Loading...');
+            },
+          ),
         ),
       );
     }
@@ -78,8 +91,15 @@ class _AppBootstrapState extends State<_AppBootstrap> {
   }
 }
 
-class SammyJewellersApp extends StatelessWidget {
+class SammyJewellersApp extends StatefulWidget {
   const SammyJewellersApp({super.key});
+
+  @override
+  State<SammyJewellersApp> createState() => _SammyJewellersAppState();
+}
+
+class _SammyJewellersAppState extends State<SammyJewellersApp> {
+  bool _logoPrecached = false;
 
   @override
   Widget build(BuildContext context) {
@@ -93,6 +113,18 @@ class SammyJewellersApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
         home: const SplashScreen(),
+        builder: (context, child) {
+          if (!_logoPrecached) {
+            _logoPrecached = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              precacheImage(
+                const AssetImage(BrandLogoMark.assetPath),
+                context,
+              );
+            });
+          }
+          return child ?? const SizedBox.shrink();
+        },
       ),
     );
   }

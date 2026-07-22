@@ -256,8 +256,8 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen>
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    SizedBox(
-                      width: 130,
+                    Expanded(
+                      flex: 3,
                       child: TextField(
                         controller: _openingCtrl,
                         keyboardType: TextInputType.number,
@@ -298,6 +298,7 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen>
                     if (day.openingBalance > 0) ...[
                       const SizedBox(width: 8),
                       Expanded(
+                        flex: 2,
                         child: Text(
                           'Saved: ${_currency.format(day.openingBalance)}',
                           style: const TextStyle(

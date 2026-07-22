@@ -88,47 +88,67 @@ class AppStoredImage extends StatelessWidget {
     final fallback = errorWidget ??
         const Center(child: Icon(Icons.broken_image_outlined));
 
-    if (value.startsWith('http://') || value.startsWith('https://')) {
-      return Image.network(
-        value,
-        fit: fit,
-        errorBuilder: (context, error, stackTrace) => fallback,
-        loadingBuilder: (context, child, progress) {
-          if (progress == null) return child;
-          return const Center(
-            child: SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        final w = constraints.maxWidth;
+        final h = constraints.maxHeight;
+        final cacheW = w.isFinite && w > 0
+            ? (w * dpr).round().clamp(48, 1200)
+            : null;
+        final cacheH = h.isFinite && h > 0
+            ? (h * dpr).round().clamp(48, 1200)
+            : null;
+
+        if (value.startsWith('http://') || value.startsWith('https://')) {
+          return Image.network(
+            value,
+            fit: fit,
+            cacheWidth: cacheW,
+            cacheHeight: cacheH,
+            errorBuilder: (context, error, stackTrace) => fallback,
+            loadingBuilder: (context, child, progress) {
+              if (progress == null) return child;
+              return const Center(
+                child: SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              );
+            },
           );
-        },
-      );
-    }
+        }
 
-    final cacheKey = _DecodedImageCache.keyFor(value);
-    final cached = _DecodedImageCache.get(cacheKey);
-    if (cached != null) {
-      return Image.memory(
-        cached,
-        fit: fit,
-        gaplessPlayback: true,
-        errorBuilder: (context, error, stackTrace) => fallback,
-      );
-    }
+        final cacheKey = _DecodedImageCache.keyFor(value);
+        final cached = _DecodedImageCache.get(cacheKey);
+        if (cached != null) {
+          return Image.memory(
+            cached,
+            fit: fit,
+            gaplessPlayback: true,
+            cacheWidth: cacheW,
+            cacheHeight: cacheH,
+            errorBuilder: (context, error, stackTrace) => fallback,
+          );
+        }
 
-    try {
-      final bytes = _decodeImageBytes(value);
-      _DecodedImageCache.put(cacheKey, bytes);
-      return Image.memory(
-        bytes,
-        fit: fit,
-        gaplessPlayback: true,
-        errorBuilder: (context, error, stackTrace) => fallback,
-      );
-    } catch (_) {
-      return fallback;
-    }
+        try {
+          final bytes = _decodeImageBytes(value);
+          _DecodedImageCache.put(cacheKey, bytes);
+          return Image.memory(
+            bytes,
+            fit: fit,
+            gaplessPlayback: true,
+            cacheWidth: cacheW,
+            cacheHeight: cacheH,
+            errorBuilder: (context, error, stackTrace) => fallback,
+          );
+        } catch (_) {
+          return fallback;
+        }
+      },
+    );
   }
 
   static Uint8List _decodeImageBytes(String value) {

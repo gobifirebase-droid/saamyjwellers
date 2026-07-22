@@ -105,7 +105,9 @@ class _CartScreenState extends State<CartScreen> {
     var user = context.read<AuthController>().user;
     if (user == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please sign in to place your order.')),
+        SnackBar(
+          content: Text('Please sign in to place your order.'),
+        ),
       );
       await Navigator.of(context).push(
         MaterialPageRoute(
@@ -214,9 +216,9 @@ class _CartScreenState extends State<CartScreen> {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    const Text(
+                    Text(
                       'Add jewellery from the catalogue',
-                      style: TextStyle(color: Colors.black54),
+                      style: const TextStyle(color: Colors.black54),
                     ),
                   ],
                 ),
@@ -307,6 +309,8 @@ class _CartScreenState extends State<CartScreen> {
                                     children: [
                                       Text(
                                         item.product.displayProductId,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: GoogleFonts.cinzel(
                                           fontWeight: FontWeight.w700,
                                           fontSize: 15,
@@ -317,6 +321,8 @@ class _CartScreenState extends State<CartScreen> {
                                       Text(
                                         '${item.product.forLabel} · '
                                         '${item.product.weightGrams.toStringAsFixed(1)}g',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontSize: 12,
                                           color: Colors.black54,
@@ -325,6 +331,8 @@ class _CartScreenState extends State<CartScreen> {
                                       const SizedBox(height: 4),
                                       Text(
                                         currency.format(item.lineTotal),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 15,
@@ -421,12 +429,19 @@ class _CartScreenState extends State<CartScreen> {
                                   letterSpacing: 1,
                                 ),
                               ),
-                              Text(
-                                currency.format(cart.total),
-                                style: GoogleFonts.cinzel(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.lightGold,
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                    currency.format(cart.total),
+                                    maxLines: 1,
+                                    style: GoogleFonts.cinzel(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.lightGold,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ],
@@ -566,7 +581,8 @@ class _CheckoutDetailsDialogState extends State<_CheckoutDetailsDialog> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Payment: Pay at store\nNo online payment — settle when you visit.',
+                        'Payment: Pay at store\n'
+                        'No online payment — settle when you visit.',
                         style: GoogleFonts.cinzel(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -582,9 +598,9 @@ class _CheckoutDetailsDialogState extends State<_CheckoutDetailsDialog> {
               TextFormField(
                 controller: _mobileCtrl,
                 keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Mobile number *',
-                  prefixIcon: Icon(Icons.phone_outlined),
+                  prefixIcon: const Icon(Icons.phone_outlined),
                 ),
                 validator: (v) {
                   final t = v?.trim() ?? '';
@@ -598,10 +614,10 @@ class _CheckoutDetailsDialogState extends State<_CheckoutDetailsDialog> {
                 controller: _addressCtrl,
                 maxLines: 3,
                 textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Delivery / contact address *',
                   alignLabelWithHint: true,
-                  prefixIcon: Icon(Icons.location_on_outlined),
+                  prefixIcon: const Icon(Icons.location_on_outlined),
                 ),
                 validator: (v) {
                   if (v == null || v.trim().isEmpty) return 'Enter address';
@@ -612,9 +628,9 @@ class _CheckoutDetailsDialogState extends State<_CheckoutDetailsDialog> {
               TextFormField(
                 controller: _cityCtrl,
                 textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'City *',
-                  prefixIcon: Icon(Icons.location_city_outlined),
+                  prefixIcon: const Icon(Icons.location_city_outlined),
                 ),
                 validator: (v) {
                   if (v == null || v.trim().isEmpty) return 'Enter city';
@@ -625,9 +641,9 @@ class _CheckoutDetailsDialogState extends State<_CheckoutDetailsDialog> {
               TextFormField(
                 controller: _pincodeCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Pincode *',
-                  prefixIcon: Icon(Icons.pin_outlined),
+                  prefixIcon: const Icon(Icons.pin_outlined),
                 ),
                 validator: (v) {
                   final t = v?.trim() ?? '';
@@ -645,11 +661,11 @@ class _CheckoutDetailsDialogState extends State<_CheckoutDetailsDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text('Cancel'),
         ),
         ElevatedButton(
           onPressed: _submit,
-          child: const Text('Place order'),
+          child: Text('Place order'),
         ),
       ],
     );
@@ -741,17 +757,21 @@ class _InterestDetailsDialogState extends State<_InterestDetailsDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              Text(
                 'Online ordering is currently off. Leave your details and we will contact you about the products in your cart.',
-                style: TextStyle(fontSize: 12, color: Colors.black54, height: 1.35),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Colors.black54,
+                  height: 1.35,
+                ),
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _nameCtrl,
                 textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Name *',
-                  prefixIcon: Icon(Icons.person_outline),
+                  prefixIcon: const Icon(Icons.person_outline),
                 ),
                 validator: (v) =>
                     (v?.trim().isEmpty ?? true) ? 'Enter your name' : null,
@@ -760,9 +780,9 @@ class _InterestDetailsDialogState extends State<_InterestDetailsDialog> {
               TextFormField(
                 controller: _mobileCtrl,
                 keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Mobile number *',
-                  prefixIcon: Icon(Icons.phone_outlined),
+                  prefixIcon: const Icon(Icons.phone_outlined),
                 ),
                 validator: (v) {
                   final t = v?.trim() ?? '';
@@ -775,18 +795,18 @@ class _InterestDetailsDialogState extends State<_InterestDetailsDialog> {
               TextFormField(
                 controller: _emailCtrl,
                 keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Email (optional)',
-                  prefixIcon: Icon(Icons.email_outlined),
+                  prefixIcon: const Icon(Icons.email_outlined),
                 ),
               ),
               const SizedBox(height: 10),
               TextFormField(
                 controller: _cityCtrl,
                 textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'City *',
-                  prefixIcon: Icon(Icons.location_city_outlined),
+                  prefixIcon: const Icon(Icons.location_city_outlined),
                 ),
                 validator: (v) =>
                     (v?.trim().isEmpty ?? true) ? 'Enter city' : null,
@@ -795,9 +815,9 @@ class _InterestDetailsDialogState extends State<_InterestDetailsDialog> {
               TextFormField(
                 controller: _notesCtrl,
                 maxLines: 2,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Notes (optional)',
-                  prefixIcon: Icon(Icons.notes_outlined),
+                  prefixIcon: const Icon(Icons.notes_outlined),
                 ),
               ),
             ],
@@ -807,11 +827,11 @@ class _InterestDetailsDialogState extends State<_InterestDetailsDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text('Cancel'),
         ),
         ElevatedButton(
           onPressed: _submit,
-          child: const Text('Submit'),
+          child: Text('Submit'),
         ),
       ],
     );

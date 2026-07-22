@@ -25,11 +25,14 @@ class AdminPageScaffold extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.cream,
       appBar: AppBar(
-        title: Text(
-          title,
-          style: GoogleFonts.cinzel(
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1,
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            title,
+            style: GoogleFonts.cinzel(
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1,
+            ),
           ),
         ),
         actions: actions,

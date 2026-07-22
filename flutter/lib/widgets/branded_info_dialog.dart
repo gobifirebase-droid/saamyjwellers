@@ -144,7 +144,7 @@ Future<void> showBrandedInfoDialog({
                                     letterSpacing: 1.2,
                                   ),
                                 ),
-                                child: const Text('Close'),
+                                child: Text('Close'),
                               ),
                             ),
                           ),
@@ -213,8 +213,7 @@ class AboutInfoBody extends StatelessWidget {
             border: Border.all(color: AppColors.gold.withValues(alpha: 0.28)),
           ),
           child: Text(
-            'Saamy Jewellers is a trusted 916 hallmark jewellery store in Melur, Madurai. '
-            'We craft and curate gold and silver jewellery with honesty, quality, and care — since 1956.',
+            'Saamy Jewellers is a trusted 916 hallmark jewellery store in Melur, Madurai. We craft and curate gold and silver jewellery with honesty, quality, and care — since 1956.',
             textAlign: TextAlign.center,
             style: GoogleFonts.lato(
               height: 1.5,
@@ -267,9 +266,7 @@ class AboutInfoBody extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                'Guru Saamy founded Saamy Jewellers and built its foundation of trust. '
-                'Today, his son Arunachalam G continues as the current founder, '
-                'guiding the store forward and growing the business with the same dedication.',
+                'Guru Saamy founded Saamy Jewellers and built its foundation of trust. Today, his son Arunachalam G continues as the current founder, guiding the store forward and growing the business with the same dedication.',
                 textAlign: TextAlign.center,
                 style: GoogleFonts.lato(
                   height: 1.5,

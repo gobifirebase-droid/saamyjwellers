@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../controllers/auth_controller.dart';
 import '../../models/user_model.dart';
 import '../../services/auth_service.dart';
+import '../../services/password_hasher.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/admin_page_scaffold.dart';
 
@@ -17,7 +18,6 @@ class AdminUsersScreen extends StatefulWidget {
 
 class _AdminUsersScreenState extends State<AdminUsersScreen> {
   final _service = AuthService();
-  final _visiblePasswords = <String>{};
   final _nameFilterCtrl = TextEditingController();
   final _usernameFilterCtrl = TextEditingController();
   final _mobileFilterCtrl = TextEditingController();
@@ -78,7 +78,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
   Future<void> _editUser(UserModel user) async {
     final nameCtrl = TextEditingController(text: user.name);
     final userCtrl = TextEditingController(text: user.username);
-    final passCtrl = TextEditingController(text: user.password);
+    final passCtrl = TextEditingController();
     final contactCtrl = TextEditingController(text: user.contact);
     final formKey = GlobalKey<FormState>();
     var isAdmin = user.isAdmin;
@@ -115,8 +115,11 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                   TextFormField(
                     controller: passCtrl,
                     obscureText: obscure,
+                    autofillHints: const [AutofillHints.newPassword],
                     decoration: InputDecoration(
-                      labelText: 'Password',
+                      labelText: 'New password (optional)',
+                      helperText: PasswordHasher.strengthMessage(),
+                      helperMaxLines: 2,
                       suffixIcon: IconButton(
                         icon: Icon(
                           obscure ? Icons.visibility_off : Icons.visibility,
@@ -125,8 +128,10 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                       ),
                     ),
                     validator: (v) {
-                      if (v == null || v.trim().length < 4) {
-                        return 'At least 4 characters';
+                      final t = v?.trim() ?? '';
+                      if (t.isEmpty) return null;
+                      if (!PasswordHasher.isStrongEnough(t)) {
+                        return PasswordHasher.strengthMessage();
                       }
                       return null;
                     },
@@ -245,10 +250,16 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                   const SizedBox(height: 10),
                   TextFormField(
                     controller: passCtrl,
-                    decoration: const InputDecoration(labelText: 'Password'),
+                    obscureText: true,
+                    autofillHints: const [AutofillHints.newPassword],
+                    decoration: InputDecoration(
+                      labelText: 'Password',
+                      helperText: PasswordHasher.strengthMessage(),
+                      helperMaxLines: 2,
+                    ),
                     validator: (v) {
-                      if (v == null || v.trim().length < 4) {
-                        return 'At least 4 characters';
+                      if (v == null || !PasswordHasher.isStrongEnough(v)) {
+                        return PasswordHasher.strengthMessage();
                       }
                       return null;
                     },
@@ -507,11 +518,6 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                                 const SizedBox(height: 10),
                             itemBuilder: (context, index) {
                               final u = users[index];
-                              final showPass =
-                                  _visiblePasswords.contains(u.id);
-                              final passText = u.password.isEmpty
-                                  ? '(not stored — change to set)'
-                                  : (showPass ? u.password : '••••••••');
 
                               return Container(
                                 padding: const EdgeInsets.all(14),
@@ -601,46 +607,12 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                                       ],
                                     ),
                                     const SizedBox(height: 10),
-                                    Row(
-                                      children: [
-                                        const Text(
-                                          'Password: ',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: Text(
-                                            passText,
-                                            style: TextStyle(
-                                              fontFamily: u.password.isEmpty
-                                                  ? null
-                                                  : 'monospace',
-                                              color: Colors.black87,
-                                            ),
-                                          ),
-                                        ),
-                                        if (u.password.isNotEmpty)
-                                          IconButton(
-                                            tooltip: showPass ? 'Hide' : 'Show',
-                                            onPressed: () {
-                                              setState(() {
-                                                if (showPass) {
-                                                  _visiblePasswords
-                                                      .remove(u.id);
-                                                } else {
-                                                  _visiblePasswords.add(u.id);
-                                                }
-                                              });
-                                            },
-                                            icon: Icon(
-                                              showPass
-                                                  ? Icons.visibility_off
-                                                  : Icons.visibility,
-                                              color: AppColors.deepGold,
-                                            ),
-                                          ),
-                                      ],
+                                    const Text(
+                                      'Password: stored as a secure hash (not viewable)',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.black54,
+                                      ),
                                     ),
                                     const SizedBox(height: 4),
                                     Text(

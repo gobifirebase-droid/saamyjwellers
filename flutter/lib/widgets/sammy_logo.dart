@@ -70,7 +70,7 @@ class SammyLogoBar extends StatelessWidget {
       height: height + 6,
       child: Row(
         children: [
-          BrandCrestMark(size: height * 0.95),
+          BrandLogoMark(size: height * 0.95),
           const SizedBox(width: 8),
           const Expanded(
             child: Column(
@@ -101,6 +101,7 @@ class CatalogHeaderBar extends StatelessWidget {
     required this.onSignIn,
     required this.onAdmin,
     required this.onLogout,
+    required this.onHome,
     this.userName,
   });
 
@@ -114,18 +115,24 @@ class CatalogHeaderBar extends StatelessWidget {
   final VoidCallback onSignIn;
   final VoidCallback onAdmin;
   final VoidCallback onLogout;
+  final VoidCallback onHome;
 
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final narrow = width < 420;
-    final barHeight = narrow ? 138.0 : 132.0;
-    final crestSize = narrow ? 72.0 : 88.0;
+    final veryNarrow = width < 360;
+    final showWelcome =
+        isSignedIn && (userName?.trim().isNotEmpty ?? false);
+    final barHeight = (narrow ? 138.0 : 132.0) + (isAdmin ? 26.0 : 0.0);
+    final logoHeight = veryNarrow ? 72.0 : (narrow ? 88.0 : 108.0);
+    final logoWidth = veryNarrow ? 64.0 : (narrow ? 78.0 : 96.0);
+    final sidePad = veryNarrow ? 78.0 : (logoWidth + 12).clamp(86.0, 120.0);
 
     return Container(
       width: double.infinity,
       height: barHeight,
-      padding: const EdgeInsets.fromLTRB(6, 4, 8, 4),
+      padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
         gradient: const LinearGradient(
@@ -148,36 +155,47 @@ class CatalogHeaderBar extends StatelessWidget {
           ),
         ],
       ),
-      // Stack keeps brand truly centered; crest / links sit on the sides.
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // Equal side inset so wordmark stays centered in the full bar.
           Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: (crestSize + (isAdmin ? 30 : 10))
-                  .clamp(80.0, 120.0),
-            ),
+            padding: EdgeInsets.symmetric(horizontal: sidePad),
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const LogoStyleWordmark(compact: false),
-                  if (isSignedIn &&
-                      (userName?.trim().isNotEmpty ?? false)) ...[
-                    const SizedBox(height: 10),
+                  LogoStyleWordmark(compact: veryNarrow),
+                  if (showWelcome) ...[
+                    SizedBox(height: veryNarrow ? 6 : 10),
                     Text(
-                      'Welcome, ${_shortName(userName!)}',
+                      'Welcome ${_shortName(userName!)}, happy shopping!',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.95),
-                        fontSize: narrow ? 13 : 14,
+                        fontSize: veryNarrow ? 12 : (narrow ? 13 : 14),
                         fontWeight: FontWeight.w600,
                         letterSpacing: 0.3,
                         height: 1.0,
+                      ),
+                    ),
+                  ],
+                  if (isAdmin) ...[
+                    const SizedBox(height: 2),
+                    IconButton(
+                      tooltip: 'Admin mode',
+                      onPressed: onAdmin,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                      icon: const Icon(
+                        Icons.admin_panel_settings_outlined,
+                        color: Colors.white,
+                        size: 22,
                       ),
                     ),
                   ],
@@ -187,65 +205,135 @@ class CatalogHeaderBar extends StatelessWidget {
           ),
           Align(
             alignment: Alignment.centerLeft,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: crestSize,
-                  height: crestSize,
-                  child: const BrandCrestMark(fill: true),
-                ),
-                if (isAdmin)
-                  IconButton(
-                    tooltip: 'Admin mode',
-                    onPressed: onAdmin,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 28,
-                      minHeight: 28,
-                    ),
-                    icon: const Icon(
-                      Icons.admin_panel_settings_outlined,
-                      color: Colors.white,
-                      size: 20,
+            child: Semantics(
+              button: true,
+              label: 'Home',
+              child: Tooltip(
+                message: 'Home',
+                child: InkWell(
+                  onTap: onHome,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: SizedBox(
+                      width: logoWidth,
+                      height: logoHeight,
+                      child: Image.asset(
+                        BrandLogoMark.assetPath,
+                        fit: BoxFit.contain,
+                        filterQuality: FilterQuality.high,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, error, stack) => const Icon(
+                          Icons.home_outlined,
+                          color: Colors.white,
+                          size: 28,
+                        ),
+                      ),
                     ),
                   ),
-              ],
+                ),
+              ),
             ),
           ),
           Align(
             alignment: Alignment.centerRight,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                _HeaderLink(
-                  label: isSignedIn ? 'Sign out' : 'Sign in',
-                  onTap: isSignedIn ? onLogout : onSignIn,
-                ),
-                _HeaderLink(label: 'Contact us', onTap: onContact),
-                _HeaderLink(label: 'About us', onTap: onAbout),
-                IconButton(
-                  tooltip: 'Cart',
-                  onPressed: onCart,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 36,
-                    minHeight: 26,
+            child: veryNarrow
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      PopupMenuButton<String>(
+                        tooltip: 'Menu',
+                        color: Colors.white,
+                        onSelected: (value) {
+                          switch (value) {
+                            case 'auth':
+                              if (isSignedIn) {
+                                onLogout();
+                              } else {
+                                onSignIn();
+                              }
+                            case 'contact':
+                              onContact();
+                            case 'about':
+                              onAbout();
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: 'auth',
+                            child: Text(
+                              isSignedIn ? 'Sign out' : 'Sign in',
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'contact',
+                            child: Text('Contact us'),
+                          ),
+                          PopupMenuItem(
+                            value: 'about',
+                            child: Text('About us'),
+                          ),
+                        ],
+                        child: const Padding(
+                          padding: EdgeInsets.all(6),
+                          child: Icon(
+                            Icons.more_vert,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Cart',
+                        onPressed: onCart,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 36,
+                        ),
+                        icon: Badge(
+                          isLabelVisible: cartCount > 0,
+                          label: Text('$cartCount'),
+                          child: const Icon(
+                            Icons.shopping_cart_outlined,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      _HeaderLink(
+                        label: isSignedIn ? 'Sign out' : 'Sign in',
+                        onTap: isSignedIn ? onLogout : onSignIn,
+                      ),
+                      _HeaderLink(label: 'Contact us', onTap: onContact),
+                      _HeaderLink(label: 'About us', onTap: onAbout),
+                      IconButton(
+                        tooltip: 'Cart',
+                        onPressed: onCart,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 26,
+                        ),
+                        icon: Badge(
+                          isLabelVisible: cartCount > 0,
+                          label: Text('$cartCount'),
+                          child: const Icon(
+                            Icons.shopping_cart_outlined,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  icon: Badge(
-                    isLabelVisible: cartCount > 0,
-                    label: Text('$cartCount'),
-                    child: const Icon(
-                      Icons.shopping_cart_outlined,
-                      color: Colors.white,
-                      size: 22,
-                    ),
-                  ),
-                ),
-              ],
-            ),
           ),
         ],
       ),
@@ -283,13 +371,13 @@ class _HeaderLink extends StatelessWidget {
           fontSize: 13,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.3,
-          color: Colors.white,
-          height: 1.15,
         ),
       ),
     );
   }
 }
+
+
 
 /// Compact rate-card style chip for app-bar actions (Sign in / Cart).
 class GoldActionChip extends StatelessWidget {
@@ -402,14 +490,16 @@ class Bis916TextBadge extends StatelessWidget {
   }
 }
 
-/// Circular crest extracted from the brand logo (left header).
+/// Brand mark used in compact slots (admin bar, legacy crest slots).
+/// Uses the full Saamy Jewellers logo asset for consistent branding.
 class BrandCrestMark extends StatelessWidget {
   const BrandCrestMark({super.key, this.size = 72, this.fill = false});
 
   final double size;
   final bool fill;
 
-  static const assetPath = 'assets/images/saamy_crest.png';
+  /// Same file as [BrandLogoMark] — one logo for the whole app.
+  static const assetPath = 'assets/images/sammy_jewellers_logo.png';
 
   @override
   Widget build(BuildContext context) {
@@ -417,6 +507,7 @@ class BrandCrestMark extends StatelessWidget {
       assetPath,
       fit: BoxFit.contain,
       filterQuality: FilterQuality.high,
+      gaplessPlayback: true,
       errorBuilder: (_, error, stackTrace) =>
           SjMonogram(size: (fill ? 72 : size) * 0.85, dark: true),
     );
@@ -429,7 +520,7 @@ class BrandCrestMark extends StatelessWidget {
   }
 }
 
-/// Full logo image (splash / login).
+/// Full logo image (splash / login / loading / dialogs).
 class BrandLogoMark extends StatelessWidget {
   const BrandLogoMark({super.key, this.size = 72});
 
@@ -439,6 +530,8 @@ class BrandLogoMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cachePx = (size * dpr).round().clamp(64, 512);
     return SizedBox(
       width: size,
       height: size,
@@ -448,8 +541,15 @@ class BrandLogoMark extends StatelessWidget {
           assetPath,
           fit: BoxFit.contain,
           filterQuality: FilterQuality.high,
+          gaplessPlayback: true,
+          cacheWidth: cachePx,
+          cacheHeight: cachePx,
           errorBuilder: (_, error, stackTrace) =>
               SjMonogram(size: size * 0.85, dark: true),
+          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+            if (wasSynchronouslyLoaded || frame != null) return child;
+            return SjMonogram(size: size * 0.85, dark: true);
+          },
         ),
       ),
     );

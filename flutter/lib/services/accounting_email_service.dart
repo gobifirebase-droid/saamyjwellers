@@ -4,11 +4,21 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
 import '../models/accounting_models.dart';
+import '../models/shop_settings.dart';
+import 'product_service.dart';
 
 /// Sends daily accounting close reports to the shop inbox.
 class AccountingEmailService {
-  static const shopEmail = 'gobifirebase@gmail.com';
-  static const _endpoint = 'https://formsubmit.co/ajax/$shopEmail';
+  AccountingEmailService({ProductService? productService})
+      : _products = productService ?? ProductService();
+
+  final ProductService _products;
+
+  Future<String> _notifyEmail() async {
+    final settings = await _products.getShopSettings();
+    final email = settings.enquiryNotifyEmail.trim();
+    return email.isNotEmpty ? email : ShopSettings.defaultEnquiryNotifyEmail;
+  }
 
   Future<void> sendCloseDayReport({
     required AccountingOpenDay openDay,
@@ -17,6 +27,9 @@ class AccountingEmailService {
     required double variance,
     required DateTime closedAt,
   }) async {
+    final notifyEmail = await _notifyEmail();
+    final endpoint = 'https://formsubmit.co/ajax/$notifyEmail';
+
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
     final dayFmt = DateFormat('dd MMM yyyy');
     final closedFmt = DateFormat('dd MMM yyyy, hh:mm a');
@@ -78,7 +91,7 @@ $expenseLines
 
     final response = await http
         .post(
-          Uri.parse(_endpoint),
+          Uri.parse(endpoint),
           headers: const {
             'Content-Type': 'application/json',
             'Accept': 'application/json',

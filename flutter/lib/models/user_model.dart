@@ -3,8 +3,10 @@ class UserModel {
   final String name;
   final String username;
   final String passwordHash;
-  /// Plain password for admin panel display (also kept hashed for login).
-  final String password;
+  /// Per-user salt for PBKDF2 (empty for legacy hashes).
+  final String passwordSalt;
+  /// e.g. pbkdf2-sha256-12000 (empty for legacy).
+  final String passwordAlgo;
   final String dob;
   final String contact;
   final bool isAdmin;
@@ -15,7 +17,8 @@ class UserModel {
     required this.name,
     required this.username,
     required this.passwordHash,
-    this.password = '',
+    this.passwordSalt = '',
+    this.passwordAlgo = '',
     required this.dob,
     required this.contact,
     this.isAdmin = false,
@@ -24,12 +27,14 @@ class UserModel {
 
   String get roleLabel => isAdmin ? 'Admin' : 'User';
 
+  /// Never includes plaintext password.
   Map<String, dynamic> toMap() {
     return {
       'name': name,
       'username': username,
       'passwordHash': passwordHash,
-      'password': password,
+      'passwordSalt': passwordSalt,
+      'passwordAlgo': passwordAlgo,
       'dob': dob,
       'contact': contact,
       'isAdmin': isAdmin,
@@ -43,7 +48,8 @@ class UserModel {
       name: map['name'] as String? ?? '',
       username: map['username'] as String? ?? '',
       passwordHash: map['passwordHash'] as String? ?? '',
-      password: map['password'] as String? ?? '',
+      passwordSalt: map['passwordSalt'] as String? ?? '',
+      passwordAlgo: map['passwordAlgo'] as String? ?? '',
       dob: map['dob'] as String? ?? '',
       contact: map['contact'] as String? ?? '',
       isAdmin: map['isAdmin'] as bool? ?? false,
@@ -55,17 +61,21 @@ class UserModel {
   UserModel copyWith({
     bool? isAdmin,
     String? name,
-    String? password,
     String? passwordHash,
+    String? passwordSalt,
+    String? passwordAlgo,
+    String? contact,
+    String? dob,
   }) {
     return UserModel(
       id: id,
       name: name ?? this.name,
       username: username,
       passwordHash: passwordHash ?? this.passwordHash,
-      password: password ?? this.password,
-      dob: dob,
-      contact: contact,
+      passwordSalt: passwordSalt ?? this.passwordSalt,
+      passwordAlgo: passwordAlgo ?? this.passwordAlgo,
+      dob: dob ?? this.dob,
+      contact: contact ?? this.contact,
       isAdmin: isAdmin ?? this.isAdmin,
       createdAt: createdAt,
     );

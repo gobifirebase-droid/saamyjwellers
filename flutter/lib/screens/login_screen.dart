@@ -184,11 +184,17 @@ class _LoginScreenState extends State<LoginScreen>
                       constraints: const BoxConstraints(maxWidth: 440),
                       child: Column(
                         children: [
-                          Image.asset(
-                            BrandLogoMark.assetPath,
-                            height: 168,
-                            fit: BoxFit.contain,
-                            filterQuality: FilterQuality.high,
+                          LayoutBuilder(
+                            builder: (context, c) {
+                              final logoH =
+                                  (c.maxWidth * 0.38).clamp(110.0, 168.0);
+                              return Image.asset(
+                                BrandLogoMark.assetPath,
+                                height: logoH,
+                                fit: BoxFit.contain,
+                                filterQuality: FilterQuality.high,
+                              );
+                            },
                           ),
                           const SizedBox(height: 10),
                           Text(
@@ -258,6 +264,7 @@ class _LoginScreenState extends State<LoginScreen>
                                   TextFormField(
                                     controller: _usernameCtrl,
                                     textInputAction: TextInputAction.next,
+                                    autofillHints: const [AutofillHints.username],
                                     style: GoogleFonts.lato(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w600,
@@ -276,6 +283,7 @@ class _LoginScreenState extends State<LoginScreen>
                                   TextFormField(
                                     controller: _passwordCtrl,
                                     obscureText: _obscure,
+                                    autofillHints: const [AutofillHints.password],
                                     onFieldSubmitted: (_) => _login(),
                                     style: GoogleFonts.lato(
                                       fontSize: 15,
@@ -350,7 +358,7 @@ class _LoginScreenState extends State<LoginScreen>
                                                 color: Colors.white,
                                               ),
                                             )
-                                          : const Text('Sign in'),
+                                          : Text('Sign in'),
                                     ),
                                   ),
                                   const SizedBox(height: 18),
@@ -409,7 +417,7 @@ class _LoginScreenState extends State<LoginScreen>
                                         fontSize: 14,
                                       ),
                                     ),
-                                    child: const Text('New user? Create account'),
+                                    child: Text('New user? Create account'),
                                   ),
                                 ],
                               ),

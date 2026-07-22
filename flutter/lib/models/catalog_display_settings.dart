@@ -100,13 +100,15 @@ class CatalogDisplaySettings {
   }
 
   /// Grid aspect ratio — fewer labels → shorter cards (higher ratio).
-  double catalogAspectRatio({required bool tallCategory}) {
-    final n = visibleCount;
+  /// [extraChrome] accounts for admin Edit/Delete or enquire buttons.
+  double catalogAspectRatio({
+    required bool tallCategory,
+    int extraChrome = 0,
+  }) {
+    final n = visibleCount + extraChrome;
     if (tallCategory) {
-      // Tall jewellery images need more height; still scale with label count.
-      return (0.58 - n * 0.022).clamp(0.28, 0.58);
+      return (0.52 - n * 0.024).clamp(0.24, 0.52);
     }
-    // Normal cards: compact when few fields, taller when many are enabled.
-    return (0.78 - n * 0.032).clamp(0.34, 0.78);
+    return (0.72 - n * 0.034).clamp(0.30, 0.72);
   }
 }

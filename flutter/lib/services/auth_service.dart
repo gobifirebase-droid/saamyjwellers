@@ -37,6 +37,12 @@ class AuthService {
     return snap.docs.isNotEmpty;
   }
 
+  void _requireStrongPassword(String password) {
+    if (!PasswordHasher.isStrongEnough(password)) {
+      throw Exception(PasswordHasher.strengthMessage());
+    }
+  }
+
   Future<UserModel> createUserAsAdmin({
     required String name,
     required String username,
@@ -49,20 +55,20 @@ class AuthService {
     if (normalized.isEmpty) {
       throw Exception('Username is required.');
     }
-    if (password.trim().length < 4) {
-      throw Exception('Password must be at least 4 characters.');
-    }
+    _requireStrongPassword(password);
     if (await isUsernameTaken(normalized)) {
       throw Exception('Username already taken. Please choose another.');
     }
 
+    final record = PasswordHasher.hashNew(password.trim());
     final doc = _db.collection(_users).doc();
     final user = UserModel(
       id: doc.id,
       name: name.trim().isEmpty ? normalized : name.trim(),
       username: normalized,
-      passwordHash: PasswordHasher.hash(password.trim(), normalized),
-      password: password.trim(),
+      passwordHash: record.hash,
+      passwordSalt: record.salt,
+      passwordAlgo: record.algo,
       dob: dob,
       contact: contact.trim(),
       isAdmin: isAdmin,
@@ -80,18 +86,21 @@ class AuthService {
     required String contact,
   }) async {
     final normalized = username.trim().toLowerCase();
+    _requireStrongPassword(password);
 
     if (await isUsernameTaken(normalized)) {
       throw Exception('Username already taken. Please choose another.');
     }
 
+    final record = PasswordHasher.hashNew(password.trim());
     final doc = _db.collection(_users).doc();
     final user = UserModel(
       id: doc.id,
       name: name.trim(),
       username: normalized,
-      passwordHash: PasswordHasher.hash(password, normalized),
-      password: password,
+      passwordHash: record.hash,
+      passwordSalt: record.salt,
+      passwordAlgo: record.algo,
       dob: dob,
       contact: contact.trim(),
       isAdmin: false,
@@ -119,21 +128,39 @@ class AuthService {
     }
 
     final doc = snap.docs.first;
-    final user = UserModel.fromMap(doc.id, doc.data());
-    final hash = PasswordHasher.hash(password, normalized);
+    final data = Map<String, dynamic>.from(doc.data());
+    final user = UserModel.fromMap(doc.id, data);
 
-    if (user.passwordHash != hash) {
+    final ok = PasswordHasher.verify(
+      password: password,
+      username: normalized,
+      storedHash: user.passwordHash,
+      salt: user.passwordSalt,
+      algo: user.passwordAlgo,
+    );
+    if (!ok) {
       throw Exception('Invalid username or password.');
     }
 
-    // Backfill plaintext password for admin panel if missing.
-    if (user.password.isEmpty) {
-      await doc.reference.update({'password': password});
+    // Upgrade legacy hash → salted PBKDF2 and remove plaintext if any.
+    final upgrades = <String, dynamic>{
+      'password': FieldValue.delete(),
+    };
+    var next = user;
+    if (user.passwordSalt.isEmpty || !user.passwordAlgo.startsWith('pbkdf2')) {
+      final record = PasswordHasher.hashNew(password);
+      upgrades['passwordHash'] = record.hash;
+      upgrades['passwordSalt'] = record.salt;
+      upgrades['passwordAlgo'] = record.algo;
+      next = user.copyWith(
+        passwordHash: record.hash,
+        passwordSalt: record.salt,
+        passwordAlgo: record.algo,
+      );
     }
-
-    final refreshed = user.copyWith(password: password);
-    await _saveSession(refreshed);
-    return refreshed;
+    await doc.reference.update(upgrades);
+    await _saveSession(next);
+    return next;
   }
 
   Future<void> updateUser({
@@ -150,9 +177,6 @@ class AuthService {
     if (normalized.isEmpty) {
       throw Exception('Username is required.');
     }
-    if (password.trim().length < 4) {
-      throw Exception('Password must be at least 4 characters.');
-    }
 
     if (normalized != currentUsername.trim().toLowerCase()) {
       if (await isUsernameTaken(normalized)) {
@@ -160,15 +184,25 @@ class AuthService {
       }
     }
 
-    await _db.collection(_users).doc(userId).update({
+    final patch = <String, dynamic>{
       'name': name.trim().isEmpty ? normalized : name.trim(),
       'username': normalized,
-      'password': password.trim(),
-      'passwordHash': PasswordHasher.hash(password.trim(), normalized),
       'contact': contact.trim(),
       'dob': dob,
       'isAdmin': isAdmin,
-    });
+      'password': FieldValue.delete(),
+    };
+
+    final trimmed = password.trim();
+    if (trimmed.isNotEmpty) {
+      _requireStrongPassword(trimmed);
+      final record = PasswordHasher.hashNew(trimmed);
+      patch['passwordHash'] = record.hash;
+      patch['passwordSalt'] = record.salt;
+      patch['passwordAlgo'] = record.algo;
+    }
+
+    await _db.collection(_users).doc(userId).update(patch);
   }
 
   Future<void> updateUserPassword({
@@ -176,13 +210,13 @@ class AuthService {
     required String username,
     required String newPassword,
   }) async {
-    final normalized = username.trim().toLowerCase();
-    if (newPassword.trim().length < 4) {
-      throw Exception('Password must be at least 4 characters.');
-    }
+    _requireStrongPassword(newPassword);
+    final record = PasswordHasher.hashNew(newPassword.trim());
     await _db.collection(_users).doc(userId).update({
-      'password': newPassword.trim(),
-      'passwordHash': PasswordHasher.hash(newPassword.trim(), normalized),
+      'passwordHash': record.hash,
+      'passwordSalt': record.salt,
+      'passwordAlgo': record.algo,
+      'password': FieldValue.delete(),
     });
   }
 
@@ -202,29 +236,20 @@ class AuthService {
     final id = prefs.getString(_sessionUserId);
     if (id == null) return null;
 
-    final doc = await _db.collection(_users).doc(id).get();
-    if (doc.exists && doc.data() != null) {
-      final user = UserModel.fromMap(doc.id, doc.data()!);
-      await _saveSession(user);
-      return user;
+    try {
+      final doc = await _db.collection(_users).doc(id).get();
+      if (doc.exists && doc.data() != null) {
+        final user = UserModel.fromMap(doc.id, doc.data()!);
+        await _saveSession(user);
+        return user;
+      }
+    } catch (_) {
+      // Network / permission errors: do not trust offline admin elevation.
     }
 
-    final username = prefs.getString(_sessionUsername);
-    final name = prefs.getString(_sessionName);
-    final isAdmin = prefs.getBool(_sessionIsAdmin) ?? false;
-    if (username == null || name == null) return null;
-
-    return UserModel(
-      id: id,
-      name: name,
-      username: username,
-      passwordHash: '',
-      password: '',
-      dob: '',
-      contact: '',
-      isAdmin: isAdmin,
-      createdAt: DateTime.now(),
-    );
+    // Session without a live user document is invalid (prevents isAdmin spoofing).
+    await logout();
+    return null;
   }
 
   Future<void> logout() async {
@@ -235,41 +260,22 @@ class AuthService {
     await prefs.remove(_sessionIsAdmin);
   }
 
+  /// Ensures existing admin docs do not keep plaintext passwords.
+  /// Does **not** create a default `admin` / `admin123` account (store policy).
+  /// Runs at most once per device to avoid a 200-user scan on every cold start.
   Future<void> seedAdminIfMissing() async {
-    const username = 'admin';
-    final taken = await isUsernameTaken(username);
-    if (taken) {
-      final snap = await _db
-          .collection(_users)
-          .where('username', isEqualTo: username)
-          .limit(1)
-          .get();
-      if (snap.docs.isNotEmpty) {
-        final doc = snap.docs.first;
-        final data = doc.data();
-        final patch = <String, dynamic>{};
-        if (data['isAdmin'] != true) patch['isAdmin'] = true;
-        if ((data['password'] as String?)?.isEmpty ?? true) {
-          patch['password'] = 'admin123';
-        }
-        if (patch.isNotEmpty) await doc.reference.update(patch);
-      }
-      return;
-    }
+    final prefs = await SharedPreferences.getInstance();
+    const flag = 'plaintext_password_cleanup_v1';
+    if (prefs.getBool(flag) == true) return;
 
-    final doc = _db.collection(_users).doc();
-    final user = UserModel(
-      id: doc.id,
-      name: 'Saamy Admin',
-      username: username,
-      passwordHash: PasswordHasher.hash('admin123', username),
-      password: 'admin123',
-      dob: '1956-01-01',
-      contact: '0000000000',
-      isAdmin: true,
-      createdAt: DateTime.now(),
-    );
-    await doc.set(user.toMap());
+    final snap = await _db.collection(_users).limit(200).get();
+    for (final doc in snap.docs) {
+      final data = doc.data();
+      if (data.containsKey('password')) {
+        await doc.reference.update({'password': FieldValue.delete()});
+      }
+    }
+    await prefs.setBool(flag, true);
   }
 
   Future<void> _saveSession(UserModel user) async {
@@ -277,6 +283,7 @@ class AuthService {
     await prefs.setString(_sessionUserId, user.id);
     await prefs.setString(_sessionUsername, user.username);
     await prefs.setString(_sessionName, user.name);
+    // Kept for UI hints only — getCurrentUser always re-validates from Firestore.
     await prefs.setBool(_sessionIsAdmin, user.isAdmin);
   }
 }

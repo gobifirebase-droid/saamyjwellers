@@ -342,28 +342,34 @@ class _AdminAccountingHistoryScreenState
                           ],
                         ),
                         const SizedBox(height: 8),
-                        Row(
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             const Text('Tally: ', style: TextStyle(fontSize: 13)),
-                            const SizedBox(width: 8),
                             ChoiceChip(
                               label: const Text('All'),
                               selected: _tallyFilter == TallyFilter.all,
-                              onSelected: (_) => setState(() => _tallyFilter = TallyFilter.all),
+                              onSelected: (_) => setState(
+                                () => _tallyFilter = TallyFilter.all,
+                              ),
                               visualDensity: VisualDensity.compact,
                             ),
-                            const SizedBox(width: 6),
                             ChoiceChip(
                               label: const Text('Tally OK'),
                               selected: _tallyFilter == TallyFilter.tallyOk,
-                              onSelected: (_) => setState(() => _tallyFilter = TallyFilter.tallyOk),
+                              onSelected: (_) => setState(
+                                () => _tallyFilter = TallyFilter.tallyOk,
+                              ),
                               visualDensity: VisualDensity.compact,
                             ),
-                            const SizedBox(width: 6),
                             ChoiceChip(
                               label: const Text('Mismatch'),
                               selected: _tallyFilter == TallyFilter.notTally,
-                              onSelected: (_) => setState(() => _tallyFilter = TallyFilter.notTally),
+                              onSelected: (_) => setState(
+                                () => _tallyFilter = TallyFilter.notTally,
+                              ),
                               visualDensity: VisualDensity.compact,
                             ),
                           ],
@@ -381,29 +387,36 @@ class _AdminAccountingHistoryScreenState
                 ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${filtered.length} of ${all.length} days',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.black54,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final compact = constraints.maxWidth < 380;
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${filtered.length} of ${all.length} days',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.black54,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    FilledButton.icon(
-                      onPressed: filtered.isEmpty
-                          ? null
-                          : () => _printReport(filtered),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.deepGold,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      icon: const Icon(Icons.print_outlined, size: 18),
-                      label: const Text('Print all report'),
-                    ),
-                  ],
+                        FilledButton.icon(
+                          onPressed: filtered.isEmpty
+                              ? null
+                              : () => _printReport(filtered),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.deepGold,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(Icons.print_outlined, size: 18),
+                          label: Text(compact ? 'Print' : 'Print all report'),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
               if (filtered.isNotEmpty)

@@ -13,11 +13,14 @@ import '../models/cart_item.dart';
 import '../models/catalog_display_settings.dart';
 import '../models/product_model.dart';
 import '../models/shop_settings.dart';
+import '../models/user_model.dart';
 import '../services/banner_service.dart';
 import '../services/order_service.dart';
 import '../services/product_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/auth_gate.dart';
+import '../utils/catalog_product_filters.dart';
+import '../utils/responsive.dart';
 import '../widgets/banner_marquee.dart';
 import '../widgets/branded_info_dialog.dart';
 import '../widgets/branded_loading.dart';
@@ -45,9 +48,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   String _category = 'All';
   String? _bannerTypeFilter;
-  RangeValues _weightRange = const RangeValues(0, 2000);
+  /// Catalog weight preset: null = all. See [WeightPresets].
+  String? _weightPreset;
   /// Catalog filter sheet: null = all banner types.
   String? _catalogBannerFilter;
+  /// Catalog filter sheet: null = all audiences (M/W/B/K).
+  String? _audienceFilter;
   /// none | asc | desc
   String _weightSort = 'none';
   static const int _batchSize = 16;
@@ -58,13 +64,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
   List<ProductModel> _shuffledCache = const [];
   final _shuffleRandom = Random();
 
-  static const double _weightMax = 2000;
-
   Future<void> get _ensureSeeded {
-    return _seedFuture ??= () async {
-      await _productService.seedIfEmpty();
-      await _bannerService.seedIfEmpty();
-    }();
+    // Seeding is admin-only — customers must not write on catalog open.
+    return _seedFuture ??= Future<void>.value();
   }
 
   @override
@@ -187,21 +189,23 @@ class _CatalogScreenState extends State<CatalogScreen> {
   List<ProductModel> _applyFilters(List<ProductModel> products) {
     final bannerFilter = _bannerTypeFilter;
     final sheetBanner = _catalogBannerFilter;
+    final audienceFilter = _audienceFilter;
+    final weightPreset = _weightPreset;
     return products.where((p) {
       // Home catalog: all products. Banner tap: only matching banner type.
       final bannerOk = bannerFilter == null ||
           ProductBannerType.matches(p.bannerType, bannerFilter);
       final catOk = _category == 'All' ||
           ProductService.categoriesMatch(p.category, _category);
-      final weightOk = p.weightGrams >= _weightRange.start &&
-          p.weightGrams <= _weightRange.end;
+      final weightOk = WeightPresets.matches(p.weightGrams, weightPreset);
       final sheetBannerOk = sheetBanner == null ||
           ProductBannerType.normalize(p.bannerType) ==
               ProductBannerType.normalize(sheetBanner);
+      final audienceOk = matchesAudienceFilter(p, audienceFilter);
       if (!bannerOk) return false;
       // In banner mode, skip category/weight — show collection only.
       if (bannerFilter != null) return true;
-      return catOk && weightOk && sheetBannerOk;
+      return catOk && weightOk && sheetBannerOk && audienceOk;
     }).toList();
   }
 
@@ -222,7 +226,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
       _category,
       _bannerTypeFilter ?? '',
       _catalogBannerFilter ?? '',
-      '${_weightRange.start}-${_weightRange.end}',
+      _audienceFilter ?? '',
+      _weightPreset ?? '',
       ...filtered.map((p) => p.id),
     ].join('|');
     if (_shuffleKey == key && _shuffledCache.length == filtered.length) {
@@ -253,16 +258,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
       _bannerTypeFilter = null;
       _category = 'All';
       _catalogBannerFilter = null;
+      _audienceFilter = null;
+      _weightPreset = null;
       _weightSort = 'none';
-      _weightRange = const RangeValues(0, _weightMax);
       _visibleCount = _batchSize;
     });
   }
 
   bool get _hasExtraFilters =>
       _catalogBannerFilter != null ||
-      _weightRange.start > 0 ||
-      _weightRange.end < _weightMax;
+      _audienceFilter != null ||
+      _weightPreset != null;
 
   bool get _hasActiveSort => _weightSort != 'none';
 
@@ -273,12 +279,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         return _CatalogFiltersSheet(
-          weightMax: _weightMax,
-          initialWeight: _weightRange,
+          initialWeightPreset: _weightPreset,
           initialBannerType: _catalogBannerFilter,
-          onWeightChanged: (v) {
+          initialAudience: _audienceFilter,
+          onWeightPresetChanged: (v) {
             setState(() {
-              _weightRange = v;
+              _weightPreset = v;
               _resetVisible();
             });
           },
@@ -288,10 +294,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
               _resetVisible();
             });
           },
+          onAudienceChanged: (v) {
+            setState(() {
+              _audienceFilter = v;
+              _resetVisible();
+            });
+          },
           onReset: () {
             setState(() {
-              _weightRange = const RangeValues(0, _weightMax);
+              _weightPreset = null;
               _catalogBannerFilter = null;
+              _audienceFilter = null;
               _resetVisible();
             });
           },
@@ -318,7 +331,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   Future<void> _showContactUs() async {
     await showBrandedInfoDialog(
       context: context,
-      title: 'Contact Us',
+      title: 'Contact us',
       body: const ContactInfoBody(),
     );
   }
@@ -326,19 +339,20 @@ class _CatalogScreenState extends State<CatalogScreen> {
   Future<void> _showAboutUs() async {
     await showBrandedInfoDialog(
       context: context,
-      title: 'About Us',
+      title: 'About us',
       body: const AboutInfoBody(),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = context.watch<AuthController>().user;
-    final auth = context.watch<AuthController>();
-    final isAdmin = auth.isAdmin;
-    final cart = context.watch<CartController>();
+    final user = context.select<AuthController, UserModel?>((a) => a.user);
+    final shouldShowAdminShell =
+        context.select<AuthController, bool>((a) => a.shouldShowAdminShell);
+    final isAdmin = context.select<AuthController, bool>((a) => a.isAdmin);
+    final cartCount = context.select<CartController, int>((c) => c.itemCount);
 
-    if (auth.shouldShowAdminShell) {
+    if (shouldShowAdminShell) {
       if (!_adminRedirecting) {
         _adminRedirecting = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -349,8 +363,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
           );
         });
       }
-      return const Scaffold(
-        body: BrandedLoading(message: 'Loading...'),
+      return Scaffold(
+        body: BrandedLoading(message: 'Loading…'),
       );
     }
 
@@ -363,7 +377,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
               backgroundColor: AppColors.deepGold,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.arrow_back),
-              label: const Text('All products'),
+              label: Text('All products'),
             ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -376,10 +390,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   CatalogHeaderBar(
-                    cartCount: cart.itemCount,
+                    cartCount: cartCount,
                     isAdmin: isAdmin,
                     isSignedIn: user != null,
                     userName: user?.name,
+                    onHome: _goHome,
                     onContact: _showContactUs,
                     onAbout: _showAboutUs,
                     onCart: () {
@@ -418,13 +433,16 @@ class _CatalogScreenState extends State<CatalogScreen> {
                 return StreamBuilder<MetalRates>(
               stream: _productService.watchRates(),
               builder: (context, ratesSnap) {
-                final rates = ratesSnap.data ?? MetalRates.defaults();
+                if (!ratesSnap.hasData) {
+                  return BrandedLoading(message: 'Loading…');
+                }
+                final rates = ratesSnap.data!;
                 return StreamBuilder<List<ProductModel>>(
               stream: _productService.watchProducts(),
               builder: (context, snap) {
                 if (snap.connectionState == ConnectionState.waiting &&
                     !snap.hasData) {
-                  return const BrandedLoading(message: 'Loading...');
+                  return BrandedLoading(message: 'Loading…');
                 }
                 if (snap.hasError) {
                   return Center(child: Text('Error: ${snap.error}'));
@@ -562,7 +580,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
                           padding: const EdgeInsets.all(24),
                           child: Text(
                             _bannerTypeFilter != null
-                                ? 'No products linked to $_bannerTypeFilter yet.\nAssign this banner type on products in Admin.'
+                                ? 'No products linked to this banner yet.\n'
+                                    'Assign this banner type on products in Admin.'
                                 : 'No products yet.',
                             textAlign: TextAlign.center,
                           ),
@@ -582,10 +601,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                             .isFullLengthCategory(p.category),
                                       ));
                           // Card height scales with how many labels admin enabled.
+                          final extraChrome = isAdmin ? 2 : 0;
                           final aspect = display.catalogAspectRatio(
                             tallCategory: tallCategory,
+                            extraChrome: extraChrome,
                           );
-                          final maxExtent = tallCategory ? 320.0 : 280.0;
+                          final maxExtent =
+                              AppResponsive.of(context).catalogMaxExtent *
+                                  (tallCategory ? 1.1 : 1.0);
                           return SliverGrid(
                             gridDelegate:
                                 SliverGridDelegateWithMaxCrossAxisExtent(
@@ -856,14 +879,7 @@ class _RatesScrollMessage extends StatelessWidget {
         final g24 = rates.gold24kPerGram > 0
             ? rates.gold24kPerGram
             : rates.gold22kPerGram * 24 / 22;
-        final updated =
-            DateFormat('dd MMM, hh:mm a').format(rates.updatedAt);
-        final message =
-            "Today's Rate  ·  24ct ${currency.format(g24)}/g  ·  "
-            '22ct ${currency.format(rates.gold22kPerGram)}/g  ·  '
-            '18ct ${currency.format(rates.gold18kPerGram)}/g  ·  '
-            'Silver ${currency.format(rates.silverPerGram)}/g  ·  '
-            'Updated $updated';
+        final message = 'Silver ${currency.format(rates.silverPerGram)}/g  ·  Gold 22K ${currency.format(rates.gold22kPerGram)}/g  ·  Gold 24K ${currency.format(g24)}/g';
 
         return Padding(
           padding: const EdgeInsets.only(top: 4),
@@ -1219,19 +1235,21 @@ class _CategoryChipBox extends StatelessWidget {
 
 class _CatalogFiltersSheet extends StatefulWidget {
   const _CatalogFiltersSheet({
-    required this.weightMax,
-    required this.initialWeight,
+    required this.initialWeightPreset,
     required this.initialBannerType,
-    required this.onWeightChanged,
+    required this.initialAudience,
+    required this.onWeightPresetChanged,
     required this.onBannerTypeChanged,
+    required this.onAudienceChanged,
     required this.onReset,
   });
 
-  final double weightMax;
-  final RangeValues initialWeight;
+  final String? initialWeightPreset;
   final String? initialBannerType;
-  final ValueChanged<RangeValues> onWeightChanged;
+  final String? initialAudience;
+  final ValueChanged<String?> onWeightPresetChanged;
   final ValueChanged<String?> onBannerTypeChanged;
+  final ValueChanged<String?> onAudienceChanged;
   final VoidCallback onReset;
 
   @override
@@ -1239,22 +1257,50 @@ class _CatalogFiltersSheet extends StatefulWidget {
 }
 
 class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
-  late RangeValues _weight;
+  late String? _weightPreset;
   late String? _bannerType;
+  late String? _audience;
 
   @override
   void initState() {
     super.initState();
-    _weight = widget.initialWeight;
+    _weightPreset = widget.initialWeightPreset;
     _bannerType = widget.initialBannerType;
+    _audience = widget.initialAudience;
   }
 
   void _reset() {
     setState(() {
-      _weight = RangeValues(0, widget.weightMax);
+      _weightPreset = null;
       _bannerType = null;
+      _audience = null;
     });
     widget.onReset();
+  }
+
+  Widget _filterChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return FilterChip(
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      onSelected: (_) => onTap(),
+      selectedColor: AppColors.deepGold,
+      backgroundColor: Colors.white,
+      side: BorderSide(
+        color: selected
+            ? AppColors.deepGold
+            : AppColors.gold.withValues(alpha: 0.45),
+      ),
+      labelStyle: TextStyle(
+        color: selected ? Colors.white : AppColors.charcoal,
+        fontWeight: FontWeight.w700,
+        fontSize: 12,
+      ),
+    );
   }
 
   @override
@@ -1306,30 +1352,61 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Weight (grams)',
+                  'Weight',
                   style: TextStyle(fontWeight: FontWeight.w600),
                 ),
-                RangeSlider(
-                  values: RangeValues(
-                    _weight.start.clamp(0, widget.weightMax),
-                    _weight.end.clamp(0, widget.weightMax),
-                  ),
-                  min: 0,
-                  max: widget.weightMax,
-                  divisions: 100,
-                  labels: RangeLabels(
-                    '${_weight.start.toStringAsFixed(1)}g',
-                    '${_weight.end.toStringAsFixed(1)}g',
-                  ),
-                  activeColor: AppColors.gold,
-                  onChanged: (v) {
-                    setState(() => _weight = v);
-                    widget.onWeightChanged(v);
-                  },
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _filterChip(
+                      label: 'All',
+                      selected: _weightPreset == null,
+                      onTap: () {
+                        setState(() => _weightPreset = null);
+                        widget.onWeightPresetChanged(null);
+                      },
+                    ),
+                    for (final choice in WeightPresets.choices)
+                      _filterChip(
+                        label: choice.label,
+                        selected: _weightPreset == choice.id,
+                        onTap: () {
+                          setState(() => _weightPreset = choice.id);
+                          widget.onWeightPresetChanged(choice.id);
+                        },
+                      ),
+                  ],
                 ),
-                Text(
-                  '${_weight.start.toStringAsFixed(1)}g – ${_weight.end.toStringAsFixed(1)}g',
-                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                const SizedBox(height: 14),
+                const Text(
+                  'For',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _filterChip(
+                      label: 'All',
+                      selected: _audience == null,
+                      onTap: () {
+                        setState(() => _audience = null);
+                        widget.onAudienceChanged(null);
+                      },
+                    ),
+                    for (final a in ProductAudience.values)
+                      _filterChip(
+                        label: a.label,
+                        selected: _audience == a.code,
+                        onTap: () {
+                          setState(() => _audience = a.code);
+                          widget.onAudienceChanged(a.code);
+                        },
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 14),
                 const Text(
@@ -1341,52 +1418,22 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    FilterChip(
-                      label: const Text('All'),
+                    _filterChip(
+                      label: 'All',
                       selected: _bannerType == null,
-                      showCheckmark: false,
-                      onSelected: (_) {
+                      onTap: () {
                         setState(() => _bannerType = null);
                         widget.onBannerTypeChanged(null);
                       },
-                      selectedColor: AppColors.deepGold,
-                      backgroundColor: Colors.white,
-                      side: BorderSide(
-                        color: _bannerType == null
-                            ? AppColors.deepGold
-                            : AppColors.gold.withValues(alpha: 0.45),
-                      ),
-                      labelStyle: TextStyle(
-                        color: _bannerType == null
-                            ? Colors.white
-                            : AppColors.charcoal,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                      ),
                     ),
                     for (final type in ProductBannerType.bannerChoices)
-                      FilterChip(
-                        label: Text(type),
+                      _filterChip(
+                        label: type,
                         selected: _bannerType == type,
-                        showCheckmark: false,
-                        onSelected: (_) {
+                        onTap: () {
                           setState(() => _bannerType = type);
                           widget.onBannerTypeChanged(type);
                         },
-                        selectedColor: AppColors.deepGold,
-                        backgroundColor: Colors.white,
-                        side: BorderSide(
-                          color: _bannerType == type
-                              ? AppColors.deepGold
-                              : AppColors.gold.withValues(alpha: 0.45),
-                        ),
-                        labelStyle: TextStyle(
-                          color: _bannerType == type
-                              ? Colors.white
-                              : AppColors.charcoal,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12,
-                        ),
                       ),
                   ],
                 ),
@@ -1573,222 +1620,243 @@ class _ProductCardState extends State<_ProductCard> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (display.isVisible(CatalogDisplaySettings.productId))
-                    _ProductDetailLine(
-                      label: 'Product id',
-                      value: product.displayProductId,
-                    ),
-                  if (display.isVisible(CatalogDisplaySettings.description) &&
-                      product.description.trim().isNotEmpty)
-                    _ProductDetailLine(
-                      label: 'Description',
-                      value: product.description.trim(),
-                    ),
-                  if (display.isVisible(CatalogDisplaySettings.category))
-                    _ProductDetailLine(
-                      label: 'Category',
-                      value: product.category,
-                    ),
-                  if (display.isVisible(CatalogDisplaySettings.forAudience))
-                    _ProductDetailLine(
-                      label: 'For',
-                      value: product.forLabel,
-                    ),
-                  if (display.isVisible(CatalogDisplaySettings.weight))
-                    _ProductDetailLine(
-                      label: 'Weight',
-                      value: '${product.weightGrams.toStringAsFixed(1)}g',
-                    ),
-                  if (display.isVisible(CatalogDisplaySettings.purity))
-                    _ProductDetailLine(
-                      label: 'Purity',
-                      value: product.purityDisplay,
-                    ),
-                  if (display.isVisible(CatalogDisplaySettings.metal))
-                    _ProductDetailLine(
-                      label: 'Metal',
-                      value: product.metal,
-                    ),
-                  if (display.isVisible(CatalogDisplaySettings.wastage))
-                    _ProductDetailLine(
-                      label: 'Wastage',
-                      value: '${product.wastagePercent.toStringAsFixed(0)}%',
-                    ),
-                  if (display.isVisible(CatalogDisplaySettings.discount))
-                    _ProductDetailLine(
-                      label: 'Discount',
-                      value: '${product.discountPercent.toStringAsFixed(0)}%',
-                    ),
-                  if (display.isVisible(CatalogDisplaySettings.making))
-                    _ProductDetailLine(
-                      label: 'Making charges',
-                      value: currency.format(product.makingCharges),
-                    ),
-                  if (display.isVisible(CatalogDisplaySettings.bannerType))
-                    _ProductDetailLine(
-                      label: 'Banner',
-                      value: ProductBannerType.normalize(product.bannerType),
-                    ),
-                  if (showTotal) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Row(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: 220,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (display.isVisible(CatalogDisplaySettings.productId))
+                        _ProductDetailLine(
+                          label: 'Product id',
+                          value: product.displayProductId,
+                        ),
+                      if (display
+                              .isVisible(CatalogDisplaySettings.description) &&
+                          product.description.trim().isNotEmpty)
+                        _ProductDetailLine(
+                          label: 'Description',
+                          value: product.description.trim(),
+                        ),
+                      if (display.isVisible(CatalogDisplaySettings.category))
+                        _ProductDetailLine(
+                          label: 'Category',
+                          value: product.category,
+                        ),
+                      if (display.isVisible(CatalogDisplaySettings.forAudience))
+                        _ProductDetailLine(
+                          label: 'For',
+                          value: product.forLabel,
+                        ),
+                      if (display.isVisible(CatalogDisplaySettings.weight))
+                        _ProductDetailLine(
+                          label: 'Weight',
+                          value: '${product.weightGrams.toStringAsFixed(1)}g',
+                        ),
+                      if (display.isVisible(CatalogDisplaySettings.purity))
+                        _ProductDetailLine(
+                          label: 'Purity',
+                          value: product.purityDisplay,
+                        ),
+                      if (display.isVisible(CatalogDisplaySettings.metal))
+                        _ProductDetailLine(
+                          label: 'Metal',
+                          value: product.metal,
+                        ),
+                      if (display.isVisible(CatalogDisplaySettings.wastage))
+                        _ProductDetailLine(
+                          label: 'Wastage',
+                          value:
+                              '${product.wastagePercent.toStringAsFixed(0)}%',
+                        ),
+                      if (display.isVisible(CatalogDisplaySettings.discount))
+                        _ProductDetailLine(
+                          label: 'Discount',
+                          value:
+                              '${product.discountPercent.toStringAsFixed(0)}%',
+                        ),
+                      if (display.isVisible(CatalogDisplaySettings.making))
+                        _ProductDetailLine(
+                          label: 'Making charges',
+                          value: currency.format(product.makingCharges),
+                        ),
+                      if (display.isVisible(CatalogDisplaySettings.bannerType))
+                        _ProductDetailLine(
+                          label: 'Banner',
+                          value: ProductBannerType.normalize(product.bannerType),
+                        ),
+                      if (showTotal) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Total ($rateLabel)',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                    color: AppColors.deepGold,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '916',
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w700,
+                                  color: _priceAs24ct
+                                      ? Colors.black38
+                                      : AppColors.deepGold,
+                                ),
+                              ),
+                              SizedBox(
+                                height: 24,
+                                width: 34,
+                                child: Transform.scale(
+                                  scale: 0.65,
+                                  child: Switch.adaptive(
+                                    value: _priceAs24ct,
+                                    onChanged: (v) =>
+                                        setState(() => _priceAs24ct = v),
+                                    activeThumbColor: AppColors.deepGold,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '24ct',
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w700,
+                                  color: _priceAs24ct
+                                      ? AppColors.deepGold
+                                      : Colors.black38,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          currency.format(total),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 14,
+                            color: AppColors.deepGold,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 6),
+                      Row(
                         children: [
-                          Expanded(
-                            child: Text(
-                              'Total ($rateLabel)',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12,
-                                color: AppColors.deepGold,
+                          if (widget.showEdit && widget.onEdit != null) ...[
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: widget.onEdit,
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  side: const BorderSide(
+                                    color: AppColors.deepGold,
+                                  ),
+                                  foregroundColor: AppColors.deepGold,
+                                ),
+                                child: const Text(
+                                  'Edit',
+                                  style: TextStyle(fontSize: 11),
+                                ),
                               ),
                             ),
-                          ),
-                          Text(
-                            '916',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                              color: _priceAs24ct
-                                  ? Colors.black38
-                                  : AppColors.deepGold,
-                            ),
-                          ),
-                          SizedBox(
-                            height: 24,
-                            width: 34,
-                            child: Transform.scale(
-                              scale: 0.65,
-                              child: Switch.adaptive(
-                                value: _priceAs24ct,
-                                onChanged: (v) =>
-                                    setState(() => _priceAs24ct = v),
-                                activeThumbColor: AppColors.deepGold,
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.shrinkWrap,
+                            const SizedBox(width: 4),
+                          ],
+                          if (widget.showDelete && widget.onDelete != null) ...[
+                            SizedBox(
+                              width: 36,
+                              height: 36,
+                              child: OutlinedButton(
+                                onPressed: widget.onDelete,
+                                style: OutlinedButton.styleFrom(
+                                  padding: EdgeInsets.zero,
+                                  minimumSize: const Size(36, 36),
+                                  side: BorderSide(color: Colors.red.shade300),
+                                  foregroundColor: Colors.red.shade700,
+                                ),
+                                child: const Icon(
+                                  Icons.delete_outline,
+                                  size: 18,
+                                ),
                               ),
                             ),
-                          ),
-                          Text(
-                            '24ct',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                              color: _priceAs24ct
-                                  ? AppColors.deepGold
-                                  : Colors.black38,
+                            const SizedBox(width: 4),
+                          ],
+                          if (widget.onlineMode) ...[
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: widget.onAdd,
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  side: const BorderSide(
+                                    color: AppColors.deepGold,
+                                  ),
+                                ),
+                                child: Text(
+                                  'Add',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: ElevatedButton(
+                                onPressed: widget.onBuy,
+                                style: ElevatedButton.styleFrom(
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  backgroundColor: AppColors.deepGold,
+                                ),
+                                child: Text(
+                                  'Buy',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                              ),
+                            ),
+                          ] else
+                            Expanded(
+                              child: ElevatedButton(
+                                onPressed: widget.onEnquire,
+                                style: ElevatedButton.styleFrom(
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  backgroundColor: AppColors.deepGold,
+                                ),
+                                child: Text(
+                                  'Enquire',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
-                    ),
-                    Text(
-                      currency.format(total),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 14,
-                        color: AppColors.deepGold,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      if (widget.showEdit && widget.onEdit != null) ...[
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: widget.onEdit,
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 36),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 4),
-                              side: const BorderSide(color: AppColors.deepGold),
-                              foregroundColor: AppColors.deepGold,
-                            ),
-                            child: const Text(
-                              'Edit',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      if (widget.showDelete && widget.onDelete != null) ...[
-                        SizedBox(
-                          width: 36,
-                          height: 36,
-                          child: OutlinedButton(
-                            onPressed: widget.onDelete,
-                            style: OutlinedButton.styleFrom(
-                              padding: EdgeInsets.zero,
-                              minimumSize: const Size(36, 36),
-                              side: BorderSide(color: Colors.red.shade300),
-                              foregroundColor: Colors.red.shade700,
-                            ),
-                            child: const Icon(Icons.delete_outline, size: 18),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      if (widget.onlineMode) ...[
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: widget.onAdd,
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 36),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 4),
-                              side: const BorderSide(color: AppColors.deepGold),
-                            ),
-                            child: const Text(
-                              'Add',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: ElevatedButton(
-                            onPressed: widget.onBuy,
-                            style: ElevatedButton.styleFrom(
-                              minimumSize: const Size(0, 36),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 4),
-                              backgroundColor: AppColors.deepGold,
-                            ),
-                            child: const Text(
-                              'Buy',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                          ),
-                        ),
-                      ] else
-                        Expanded(
-                          child: ElevatedButton(
-                            onPressed: widget.onEnquire,
-                            style: ElevatedButton.styleFrom(
-                              minimumSize: const Size(0, 36),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 4),
-                              backgroundColor: AppColors.deepGold,
-                            ),
-                            child: const Text(
-                              'Enquire',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                          ),
-                        ),
                     ],
                   ),
-                ],
+                ),
               ),
             ),
           ],

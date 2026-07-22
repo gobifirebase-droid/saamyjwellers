@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/accounting_models.dart';
+import '../models/shop_settings.dart';
 import 'accounting_email_service.dart';
+import 'product_service.dart';
 
 class CloseDayResult {
   const CloseDayResult({required this.emailSent, this.emailError});
@@ -212,6 +214,12 @@ class AccountingService {
     final version = await _nextHistoryVersion(dayKey);
     final historyDoc = _historyRef.doc(_historyDocId(dayKey, version));
 
+    final notifyEmail = await ProductService().getShopSettings().then(
+          (s) => s.enquiryNotifyEmail.trim().isNotEmpty
+              ? s.enquiryNotifyEmail.trim()
+              : ShopSettings.defaultEnquiryNotifyEmail,
+        );
+
     await historyDoc.set({
       'businessDate': dayKey,
       'closeVersion': version,
@@ -225,7 +233,7 @@ class AccountingService {
       'expenses': open.expenses.map((e) => e.toMap()).toList(),
       'closedAt': now.toIso8601String(),
       'emailNotified': false,
-      'shopNotifyEmail': AccountingEmailService.shopEmail,
+      'shopNotifyEmail': notifyEmail,
     });
 
     String? emailError;

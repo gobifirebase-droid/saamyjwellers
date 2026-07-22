@@ -204,7 +204,7 @@ class OrderSuccessScreen extends StatelessWidget {
                               );
                               if (!context.mounted) return;
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
+                                SnackBar(
                                   content: Text('Store number copied'),
                                 ),
                               );

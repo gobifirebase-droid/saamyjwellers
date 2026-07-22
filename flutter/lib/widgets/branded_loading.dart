@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../theme/app_theme.dart';
+import 'sammy_logo.dart';
 
-/// Branded full-screen / inline loader: Sammy logo + Loading… message.
+/// Branded full-screen / inline loader: Saamy logo + Loading… message.
 class BrandedLoading extends StatelessWidget {
   const BrandedLoading({
     super.key,
@@ -16,20 +17,14 @@ class BrandedLoading extends StatelessWidget {
   final double logoSize;
   final bool fullScreen;
 
-  static const logoAsset = 'assets/images/sammy_jewellers_logo.png';
+  static const logoAsset = BrandLogoMark.assetPath;
 
   @override
   Widget build(BuildContext context) {
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Image.asset(
-          logoAsset,
-          width: logoSize,
-          height: logoSize,
-          fit: BoxFit.contain,
-          filterQuality: FilterQuality.high,
-        ),
+        BrandLogoMark(size: logoSize),
         const SizedBox(height: 22),
         Text(
           message,

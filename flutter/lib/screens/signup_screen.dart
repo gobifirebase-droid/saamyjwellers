@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../controllers/auth_controller.dart';
+import '../services/password_hasher.dart';
 import '../widgets/sammy_logo.dart';
 
 class SignupScreen extends StatefulWidget {
@@ -48,7 +49,7 @@ class _SignupScreenState extends State<SignupScreen> {
     if (!_formKey.currentState!.validate()) return;
     if (_dob == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select date of birth')),
+        SnackBar(content: Text('Please select date of birth')),
       );
       return;
     }
@@ -80,11 +81,13 @@ class _SignupScreenState extends State<SignupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final dobText =
-        _dob == null ? 'Select date of birth' : DateFormat('dd MMM yyyy').format(_dob!);
+    final strengthMsg = 'Password must be at least ${PasswordHasher.minLength} characters and include a letter and a number.';
+    final dobText = _dob == null
+        ? 'Select date of birth'
+        : DateFormat('dd MMM yyyy').format(_dob!);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Create account')),
+      appBar: AppBar(title: Text('Create account')),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -101,9 +104,9 @@ class _SignupScreenState extends State<SignupScreen> {
                     TextFormField(
                       controller: _nameCtrl,
                       textCapitalization: TextCapitalization.words,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Full name',
-                        prefixIcon: Icon(Icons.badge_outlined),
+                        prefixIcon: const Icon(Icons.badge_outlined),
                       ),
                       validator: (v) =>
                           (v == null || v.trim().isEmpty) ? 'Enter name' : null,
@@ -112,9 +115,9 @@ class _SignupScreenState extends State<SignupScreen> {
                     InkWell(
                       onTap: _pickDob,
                       child: InputDecorator(
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'Date of birth',
-                          prefixIcon: Icon(Icons.cake_outlined),
+                          prefixIcon: const Icon(Icons.cake_outlined),
                         ),
                         child: Text(dobText),
                       ),
@@ -122,12 +125,15 @@ class _SignupScreenState extends State<SignupScreen> {
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _usernameCtrl,
-                      decoration: const InputDecoration(
+                      autofillHints: const [AutofillHints.username],
+                      decoration: InputDecoration(
                         labelText: 'Username',
-                        prefixIcon: Icon(Icons.person_outline),
+                        prefixIcon: const Icon(Icons.person_outline),
                       ),
                       validator: (v) {
-                        if (v == null || v.trim().isEmpty) return 'Enter username';
+                        if (v == null || v.trim().isEmpty) {
+                          return 'Enter username';
+                        }
                         if (v.trim().length < 3) return 'Min 3 characters';
                         if (!RegExp(r'^[a-zA-Z0-9_]+$').hasMatch(v.trim())) {
                           return 'Only letters, numbers, underscore';
@@ -139,8 +145,11 @@ class _SignupScreenState extends State<SignupScreen> {
                     TextFormField(
                       controller: _passwordCtrl,
                       obscureText: _obscure,
+                      autofillHints: const [AutofillHints.newPassword],
                       decoration: InputDecoration(
                         labelText: 'Password',
+                        helperText: strengthMsg,
+                        helperMaxLines: 2,
                         prefixIcon: const Icon(Icons.lock_outline),
                         suffixIcon: IconButton(
                           icon: Icon(
@@ -151,7 +160,9 @@ class _SignupScreenState extends State<SignupScreen> {
                       ),
                       validator: (v) {
                         if (v == null || v.isEmpty) return 'Enter password';
-                        if (v.length < 6) return 'Min 6 characters';
+                        if (!PasswordHasher.isStrongEnough(v)) {
+                          return strengthMsg;
+                        }
                         return null;
                       },
                     ),
@@ -159,9 +170,9 @@ class _SignupScreenState extends State<SignupScreen> {
                     TextFormField(
                       controller: _contactCtrl,
                       keyboardType: TextInputType.phone,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Contact number',
-                        prefixIcon: Icon(Icons.phone_outlined),
+                        prefixIcon: const Icon(Icons.phone_outlined),
                       ),
                       validator: (v) {
                         if (v == null || v.trim().isEmpty) {
@@ -180,7 +191,7 @@ class _SignupScreenState extends State<SignupScreen> {
                               width: 22,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Text('Sign up'),
+                          : Text('Sign up'),
                     ),
                   ],
                 ),

@@ -49,18 +49,14 @@ Future<void> showEnquirySubmittedDialog({
         style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
       ),
       content: Text(
-        'Your enquiry form is submitted.\n'
-        'Our sales team will contact you shortly!\n\n'
-        'To get more details, contact the shop:\n'
-        'Email: ${settings.storeContactEmail}\n'
-        'Phone: ${settings.storeContactPhone}',
+        'Your enquiry form is submitted.\nOur sales team will contact you shortly!\n\nTo get more details, contact the shop:\nEmail: ${settings.storeContactEmail}\nPhone: ${settings.storeContactPhone}',
         style: const TextStyle(height: 1.45),
       ),
       actions: [
         FilledButton(
           onPressed: () => Navigator.pop(ctx),
           style: FilledButton.styleFrom(backgroundColor: AppColors.deepGold),
-          child: const Text('OK'),
+          child: Text('OK'),
         ),
       ],
     ),
@@ -151,18 +147,19 @@ class _EnquiryDetailsDialogState extends State<_EnquiryDetailsDialog> {
               const SizedBox(height: 12),
               TextFormField(
                 controller: _nameCtrl,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Name *',
                   isDense: true,
                 ),
                 textCapitalization: TextCapitalization.words,
-                validator: (v) =>
-                    (v == null || v.trim().isEmpty) ? 'Enter your name' : null,
+                validator: (v) => (v == null || v.trim().isEmpty)
+                    ? 'Enter your name'
+                    : null,
               ),
               const SizedBox(height: 10),
               TextFormField(
                 controller: _mobileCtrl,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Mobile *',
                   isDense: true,
                 ),
@@ -174,7 +171,7 @@ class _EnquiryDetailsDialogState extends State<_EnquiryDetailsDialog> {
               const SizedBox(height: 10),
               TextFormField(
                 controller: _emailCtrl,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Email',
                   isDense: true,
                 ),
@@ -183,7 +180,7 @@ class _EnquiryDetailsDialogState extends State<_EnquiryDetailsDialog> {
               const SizedBox(height: 10),
               TextFormField(
                 controller: _cityCtrl,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'City *',
                   isDense: true,
                 ),
@@ -194,7 +191,7 @@ class _EnquiryDetailsDialogState extends State<_EnquiryDetailsDialog> {
               const SizedBox(height: 10),
               TextFormField(
                 controller: _notesCtrl,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Notes (optional)',
                   isDense: true,
                 ),
@@ -207,12 +204,12 @@ class _EnquiryDetailsDialogState extends State<_EnquiryDetailsDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text('Cancel'),
         ),
         FilledButton(
           onPressed: _submit,
           style: FilledButton.styleFrom(backgroundColor: AppColors.deepGold),
-          child: const Text('Submit enquiry'),
+          child: Text('Submit enquiry'),
         ),
       ],
     );

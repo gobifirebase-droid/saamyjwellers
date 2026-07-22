@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../../controllers/auth_controller.dart';
+import '../../services/banner_service.dart';
+import '../../services/product_service.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/responsive.dart';
 import '../../widgets/sammy_logo.dart';
 import '../catalog_screen.dart';
 import 'admin_accounting_screen.dart';
@@ -18,8 +23,27 @@ import 'admin_shop_settings_screen.dart';
 import 'admin_users_screen.dart';
 
 /// Admin landing page — no customer catalog / contact / about.
-class AdminDashboardScreen extends StatelessWidget {
+class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
+
+  @override
+  State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
+}
+
+class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Seed demo catalog/banners only from admin — not from customer catalog.
+    unawaited(_seedCatalogIfNeeded());
+  }
+
+  Future<void> _seedCatalogIfNeeded() async {
+    final products = ProductService();
+    final banners = BannerService();
+    await products.seedIfEmpty();
+    await banners.seedIfEmpty();
+  }
 
   Future<void> _logout(BuildContext context) async {
     await context.read<AuthController>().logout();
@@ -40,14 +64,11 @@ class AdminDashboardScreen extends StatelessWidget {
   }
 
   int _columnsForWidth(double width) {
-    if (width >= 1100) return 4;
-    if (width >= 600) return 3;
-    return 2; // phone: fewer columns → taller tiles, no overflow
+    return AppResponsive.fromWidth(width).adminGridColumns;
   }
 
   _DashboardLayout _layoutFor(double width) {
     final cols = _columnsForWidth(width);
-    // Fixed aspect keeps tile content readable; grid scrolls if needed.
     final aspectRatio = width < 400 ? 0.92 : (width < 700 ? 1.05 : 1.15);
     return _DashboardLayout(
       columns: cols,
@@ -190,7 +211,7 @@ class AdminDashboardScreen extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      BrandCrestMark(size: crestSize, fill: false),
+                      BrandLogoMark(size: crestSize),
                       SizedBox(width: narrow ? 6 : 10),
                       Expanded(
                         child: Column(

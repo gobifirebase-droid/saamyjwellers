@@ -1,9 +1,12 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    // MVP: open for admin image uploads. Tighten before production.
+    // TEMPORARY open access for current admin uploads.
+    // Before store release, require Firebase Auth admin claim (see SECURITY.md).
     match /{allPaths=**} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
     }
   }
 }
