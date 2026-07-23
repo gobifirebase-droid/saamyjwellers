@@ -1,0 +1,114 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:sammy_jewellers/core/firestore/firestore_paths.dart';
+import 'package:sammy_jewellers/data/models/banner_model.dart';
+import 'package:sammy_jewellers/data/models/product_model.dart';
+
+/// Firestore access for the `banners` collection (home-screen carousel).
+class BannerRepository {
+  BannerRepository({FirebaseFirestore? firestore}) : _db = firestore ?? FirebaseFirestore.instance;
+
+  final FirebaseFirestore _db;
+
+  CollectionReference<Map<String, dynamic>> get _banners => _db.collection(FirestorePaths.banners);
+
+  List<BannerModel> _sorted(Iterable<BannerModel> banners) =>
+      banners.toList()..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+
+  Stream<List<BannerModel>> watchActiveBanners() {
+    return _banners.where('active', isEqualTo: true).snapshots().map(
+          (snap) => _sorted(snap.docs.map((d) => BannerModel.fromMap(d.id, d.data()))),
+        );
+  }
+
+  Stream<List<BannerModel>> watchAllBanners() {
+    return _banners.snapshots().map(
+          (snap) => _sorted(snap.docs.map((d) => BannerModel.fromMap(d.id, d.data()))),
+        );
+  }
+
+  Future<String> createBanner(BannerModel banner) async {
+    final ref = _banners.doc();
+    await ref.set(banner.toMap());
+    return ref.id;
+  }
+
+  Future<void> updateBanner(BannerModel banner) async {
+    await _banners.doc(banner.id).set(banner.toMap());
+  }
+
+  Future<void> deleteBanner(String id) async {
+    await _banners.doc(id).delete();
+  }
+
+  /// Ensures the default banner set (and a Best Sellers banner) exists.
+  Future<void> ensureDefaultsExist() async {
+    final existing = await _banners.limit(1).get();
+    if (existing.docs.isEmpty) {
+      final batch = _db.batch();
+      for (final banner in _seedBanners) {
+        batch.set(_banners.doc(), banner.toMap());
+      }
+      await batch.commit();
+      return;
+    }
+    await _ensureBestSellersBanner();
+  }
+
+  Future<void> _ensureBestSellersBanner() async {
+    final snap = await _banners.get();
+    for (final doc in snap.docs) {
+      final type = ProductBannerType.normalize(doc.data()['type'] as String?, fallback: '');
+      if (type == ProductBannerType.bestSellers) return;
+    }
+    await createBanner(
+      const BannerModel(
+        id: '',
+        title: 'Best Sellers',
+        subtitle: 'Customer favourites from Saamy Jewellers',
+        type: 'Best Sellers',
+        emoji: '⭐',
+        colorHex: '#6B1E2A',
+        sortOrder: 0,
+      ),
+    );
+  }
+
+  static const _seedBanners = [
+    BannerModel(
+      id: '',
+      title: 'Best Sellers',
+      subtitle: 'Customer favourites from Saamy Jewellers',
+      type: 'Best Sellers',
+      emoji: '⭐',
+      colorHex: '#6B1E2A',
+      sortOrder: 1,
+    ),
+    BannerModel(
+      id: '',
+      title: 'Trending Products',
+      subtitle: 'Most loved designs this week',
+      type: 'Trending Products',
+      emoji: '🔥',
+      colorHex: '#6B1E2A',
+      sortOrder: 2,
+    ),
+    BannerModel(
+      id: '',
+      title: 'Lightweight Models',
+      subtitle: 'Everyday wear from 2g onwards',
+      type: 'Lightweight Models',
+      emoji: '🪶',
+      colorHex: '#8B4513',
+      sortOrder: 3,
+    ),
+    BannerModel(
+      id: '',
+      title: 'Festival Offers',
+      subtitle: 'Special festive collections & offers',
+      type: 'Festival Offers',
+      emoji: '🎉',
+      colorHex: '#4A1219',
+      sortOrder: 4,
+    ),
+  ];
+}

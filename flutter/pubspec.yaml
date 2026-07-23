@@ -71,18 +71,5 @@ flutter:
     - assets/images/bis_916_hallmark.png
     - assets/images/bis_916_gold.png
     - assets/images/founder_portrait.png
-    - assets/images/rings/ring_01_plain_band.jpg
-    - assets/images/rings/ring_02_solitaire.jpg
-    - assets/images/rings/ring_03_floral_carved.jpg
-    - assets/images/rings/ring_04_twisted.jpg
-    - assets/images/rings/ring_05_wide_band.jpg
-    - assets/images/rings/ring_06_trilogy.jpg
-    - assets/images/rings/ring_07_signet.jpg
-    - assets/images/rings/ring_08_eternity.jpg
-    - assets/images/rings/ring_09_temple.jpg
-    - assets/images/rings/ring_10_split_shank.jpg
-    - assets/images/coins/
-    - assets/images/baby_rings/
-    - assets/images/antique_harams/
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
