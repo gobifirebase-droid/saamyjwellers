@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/catalog_display_settings.dart';
@@ -169,24 +171,190 @@ class ProductService {
     'Anklets',
   ];
 
-  Stream<List<ProductModel>> watchProducts() {
-    return _db.collection(_products).snapshots().map((snap) {
-      final list = <ProductModel>[];
-      for (final d in snap.docs) {
+  List<ProductModel> _parseProductDocs(
+    Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    final list = <ProductModel>[];
+    for (final d in docs) {
+      try {
+        list.add(ProductModel.fromMap(d.id, d.data()));
+      } catch (e) {
+        // Skip corrupt docs so one bad product cannot blank the whole list.
+        assert(() {
+          // ignore: avoid_print
+          print('Skipping product ${d.id}: $e');
+          return true;
+        }());
+      }
+    }
+    return list;
+  }
+
+  /// Polls the products collection instead of using a live [snapshots]
+  /// listener. On some Android devices/networks the underlying Firestore
+  /// gRPC channel gets reset every ~15s (OS-level network callback churn,
+  /// e.g. from a Work Profile / Play Services quirk, or a router/ISP
+  /// middlebox that kills long-lived connections); a persistent Listen
+  /// target for a collection this size never wins that race and the
+  /// catalog is stuck showing zero products even though data exists.
+  ///
+  /// Some of those same networks leave the native SDK's connectivity check
+  /// permanently convinced it is "offline" (it never manages to complete a
+  /// gRPC handshake within its 10s window), so even one-shot [get] calls
+  /// return instantly from the empty local cache instead of ever reaching
+  /// the server — no exception is thrown, it just silently yields zero
+  /// docs. Whenever that happens we fall back to a plain HTTPS REST call to
+  /// the same Firestore database: a normal short-lived HTTPS request isn't
+  /// subject to that persistent-channel connectivity state, so it keeps
+  /// working on networks where the gRPC transport does not.
+  Stream<List<ProductModel>> watchProducts({
+    Duration pollInterval = const Duration(seconds: 15),
+    int pageSize = 40,
+  }) async* {
+    List<ProductModel>? last;
+    while (true) {
+      List<ProductModel>? fetched;
+      try {
+        final docs = await _fetchAllProductDocsPaginated(pageSize: pageSize);
+        final parsed = _parseProductDocs(docs);
+        if (parsed.isNotEmpty) fetched = parsed;
+      } catch (_) {
+        // Fall through to the REST fallback below.
+      }
+      if (fetched == null) {
         try {
-          list.add(ProductModel.fromMap(d.id, d.data()));
-        } catch (e) {
-          // Skip corrupt docs so one bad product cannot blank the whole list.
-          assert(() {
-            // ignore: avoid_print
-            print('Skipping product ${d.id}: $e');
-            return true;
-          }());
+          final restProducts = await _fetchProductsRest();
+          if (restProducts.isNotEmpty) fetched = restProducts;
+        } catch (_) {
+          // Both paths came up empty this cycle; keep showing the last
+          // good list instead of blanking the catalog.
         }
       }
-      // Catalog shuffles for display; do not prefer recently added.
-      return list;
+      if (fetched != null) {
+        last = fetched;
+        yield last;
+      } else if (last == null) {
+        yield const [];
+      }
+      await Future<void>.delayed(pollInterval);
+    }
+  }
+
+  /// Fetches every product doc using small cursor-paginated [get] calls
+  /// instead of one large request, so each round trip stays fast enough to
+  /// survive a network that periodically kills long-lived/large transfers.
+  Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>>
+      _fetchAllProductDocsPaginated({required int pageSize}) async {
+    final all = <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+    Query<Map<String, dynamic>> query = _db
+        .collection(_products)
+        .orderBy(FieldPath.documentId)
+        .limit(pageSize);
+    while (true) {
+      final snap = await query.get();
+      all.addAll(snap.docs);
+      if (snap.docs.length < pageSize) break;
+      query = _db
+          .collection(_products)
+          .orderBy(FieldPath.documentId)
+          .startAfterDocument(snap.docs.last)
+          .limit(pageSize);
+    }
+    return all;
+  }
+
+  /// Reads the products collection via the Firestore REST API (plain
+  /// HTTPS request/response) instead of the native gRPC SDK. Used as a
+  /// fallback when the native path returns nothing — see [watchProducts].
+  Future<List<ProductModel>> _fetchProductsRest() async {
+    final projectId = _db.app.options.projectId;
+    final entries = <MapEntry<String, Map<String, dynamic>>>[];
+    String? pageToken;
+    do {
+      final uri = Uri.https(
+        'firestore.googleapis.com',
+        '/v1/projects/$projectId/databases/(default)/documents/$_products',
+        {
+          'pageSize': '150',
+          if (pageToken != null && pageToken.isNotEmpty)
+            'pageToken': pageToken,
+        },
+      );
+      final response = await http.get(uri).timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw Exception(
+          'Firestore REST fetch failed (${response.statusCode})',
+        );
+      }
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      final docs = (body['documents'] as List?) ?? const [];
+      for (final raw in docs) {
+        final doc = raw as Map<String, dynamic>;
+        final name = (doc['name'] as String?) ?? '';
+        if (name.isEmpty) continue;
+        final id = name.split('/').last;
+        final fields = (doc['fields'] as Map<String, dynamic>?) ?? const {};
+        entries.add(MapEntry(id, _decodeFirestoreFields(fields)));
+      }
+      pageToken = body['nextPageToken'] as String?;
+    } while (pageToken != null && pageToken.isNotEmpty);
+    return _parseProductMaps(entries);
+  }
+
+  List<ProductModel> _parseProductMaps(
+    Iterable<MapEntry<String, Map<String, dynamic>>> entries,
+  ) {
+    final list = <ProductModel>[];
+    for (final entry in entries) {
+      try {
+        list.add(ProductModel.fromMap(entry.key, entry.value));
+      } catch (e) {
+        assert(() {
+          // ignore: avoid_print
+          print('Skipping product ${entry.key}: $e');
+          return true;
+        }());
+      }
+    }
+    return list;
+  }
+
+  /// Decodes a Firestore REST API "fields" map (each value wrapped as
+  /// `{"stringValue": ...}` / `{"doubleValue": ...}` / etc.) into plain
+  /// Dart values matching what the native SDK hands to [ProductModel.fromMap].
+  Map<String, dynamic> _decodeFirestoreFields(Map<String, dynamic> fields) {
+    final result = <String, dynamic>{};
+    fields.forEach((key, value) {
+      result[key] = _decodeFirestoreValue(value as Map<String, dynamic>);
     });
+    return result;
+  }
+
+  dynamic _decodeFirestoreValue(Map<String, dynamic> value) {
+    if (value.containsKey('stringValue')) return value['stringValue'];
+    if (value.containsKey('integerValue')) {
+      return int.tryParse('${value['integerValue']}') ?? 0;
+    }
+    if (value.containsKey('doubleValue')) {
+      return (value['doubleValue'] as num).toDouble();
+    }
+    if (value.containsKey('booleanValue')) {
+      return value['booleanValue'] as bool;
+    }
+    if (value.containsKey('timestampValue')) return value['timestampValue'];
+    if (value.containsKey('nullValue')) return null;
+    if (value.containsKey('mapValue')) {
+      final nested =
+          (value['mapValue']['fields'] as Map<String, dynamic>?) ?? const {};
+      return _decodeFirestoreFields(nested);
+    }
+    if (value.containsKey('arrayValue')) {
+      final values = (value['arrayValue']['values'] as List?) ?? const [];
+      return values
+          .map((v) => _decodeFirestoreValue(v as Map<String, dynamic>))
+          .toList();
+    }
+    return null;
   }
 
   Stream<MetalRates> watchRates() {
