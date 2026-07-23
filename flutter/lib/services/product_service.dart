@@ -1,15 +1,14 @@
-import 'dart:convert';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/catalog_display_settings.dart';
 import '../models/product_model.dart';
 import '../models/shop_settings.dart';
 import '../utils/product_image_processor.dart';
+import 'firestore_rest.dart';
 import 'storage_service.dart';
 
 class ProductService {
@@ -17,6 +16,14 @@ class ProductService {
       : _db = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _db;
+  late final FirestoreRest _rest = FirestoreRest(_db);
+
+  /// Some networks leave the native gRPC channel stuck "offline" without
+  /// ever throwing — a `.get()` call just hangs forever instead of failing,
+  /// which would also stop the plain-HTTPS REST fallback from ever running
+  /// (see [watchProducts]). Every native read that has a REST fallback is
+  /// bounded by this so a stuck channel can't block the app.
+  static const _nativeTimeout = Duration(seconds: 8);
   static const _products = 'products';
   static const _rates = 'rates';
   static const _rateHistory = 'rate_history';
@@ -251,7 +258,7 @@ class ProductService {
         .orderBy(FieldPath.documentId)
         .limit(pageSize);
     while (true) {
-      final snap = await query.get();
+      final snap = await query.get().timeout(_nativeTimeout);
       all.addAll(snap.docs);
       if (snap.docs.length < pageSize) break;
       query = _db
@@ -267,37 +274,14 @@ class ProductService {
   /// HTTPS request/response) instead of the native gRPC SDK. Used as a
   /// fallback when the native path returns nothing — see [watchProducts].
   Future<List<ProductModel>> _fetchProductsRest() async {
-    final projectId = _db.app.options.projectId;
-    final entries = <MapEntry<String, Map<String, dynamic>>>[];
-    String? pageToken;
-    do {
-      final uri = Uri.https(
-        'firestore.googleapis.com',
-        '/v1/projects/$projectId/databases/(default)/documents/$_products',
-        {
-          'pageSize': '150',
-          if (pageToken != null && pageToken.isNotEmpty)
-            'pageToken': pageToken,
-        },
-      );
-      final response = await http.get(uri).timeout(const Duration(seconds: 20));
-      if (response.statusCode != 200) {
-        throw Exception(
-          'Firestore REST fetch failed (${response.statusCode})',
-        );
-      }
-      final body = jsonDecode(response.body) as Map<String, dynamic>;
-      final docs = (body['documents'] as List?) ?? const [];
-      for (final raw in docs) {
-        final doc = raw as Map<String, dynamic>;
-        final name = (doc['name'] as String?) ?? '';
-        if (name.isEmpty) continue;
-        final id = name.split('/').last;
-        final fields = (doc['fields'] as Map<String, dynamic>?) ?? const {};
-        entries.add(MapEntry(id, _decodeFirestoreFields(fields)));
-      }
-      pageToken = body['nextPageToken'] as String?;
-    } while (pageToken != null && pageToken.isNotEmpty);
+    // The products collection embeds base64 images and has been observed
+    // taking 25-35s per REST page on slow networks — well past the 20s
+    // default — so use a longer per-page timeout to avoid failing a fetch
+    // that was actually about to succeed.
+    final entries = await _rest.fetchCollection(
+      _products,
+      timeout: const Duration(seconds: 45),
+    );
     return _parseProductMaps(entries);
   }
 
@@ -319,65 +303,66 @@ class ProductService {
     return list;
   }
 
-  /// Decodes a Firestore REST API "fields" map (each value wrapped as
-  /// `{"stringValue": ...}` / `{"doubleValue": ...}` / etc.) into plain
-  /// Dart values matching what the native SDK hands to [ProductModel.fromMap].
-  Map<String, dynamic> _decodeFirestoreFields(Map<String, dynamic> fields) {
-    final result = <String, dynamic>{};
-    fields.forEach((key, value) {
-      result[key] = _decodeFirestoreValue(value as Map<String, dynamic>);
-    });
-    return result;
+  /// Fetches a single document (e.g. `rates/current`) via the native SDK
+  /// first, falling back to the Firestore REST API when the native call
+  /// throws or comes back empty — see [FirestoreRest] for why that happens.
+  Future<Map<String, dynamic>?> _fetchDocWithFallback(String path) async {
+    try {
+      final snap = await _db.doc(path).get().timeout(_nativeTimeout);
+      if (snap.exists && snap.data() != null) return snap.data();
+    } catch (_) {
+      // Fall through to the REST fallback below.
+    }
+    try {
+      return await _rest.fetchDoc(path);
+    } catch (_) {
+      return null;
+    }
   }
 
-  dynamic _decodeFirestoreValue(Map<String, dynamic> value) {
-    if (value.containsKey('stringValue')) return value['stringValue'];
-    if (value.containsKey('integerValue')) {
-      return int.tryParse('${value['integerValue']}') ?? 0;
+  /// Polls a single settings/config document instead of using a live
+  /// [snapshots] listener — see [watchProducts] for why a live listener can
+  /// get stuck showing nothing on some networks. [fromMap] must accept a
+  /// null map (return sensible defaults) since that's also used when both
+  /// the native and REST reads fail on the very first cycle.
+  Stream<T> _pollDoc<T>({
+    required String path,
+    required T Function(Map<String, dynamic>?) fromMap,
+    Duration pollInterval = const Duration(seconds: 15),
+  }) async* {
+    var haveGoodData = false;
+    while (true) {
+      final data = await _fetchDocWithFallback(path);
+      if (data != null) {
+        haveGoodData = true;
+        yield fromMap(data);
+      } else if (!haveGoodData) {
+        yield fromMap(null);
+      }
+      await Future<void>.delayed(pollInterval);
     }
-    if (value.containsKey('doubleValue')) {
-      return (value['doubleValue'] as num).toDouble();
-    }
-    if (value.containsKey('booleanValue')) {
-      return value['booleanValue'] as bool;
-    }
-    if (value.containsKey('timestampValue')) return value['timestampValue'];
-    if (value.containsKey('nullValue')) return null;
-    if (value.containsKey('mapValue')) {
-      final nested =
-          (value['mapValue']['fields'] as Map<String, dynamic>?) ?? const {};
-      return _decodeFirestoreFields(nested);
-    }
-    if (value.containsKey('arrayValue')) {
-      final values = (value['arrayValue']['values'] as List?) ?? const [];
-      return values
-          .map((v) => _decodeFirestoreValue(v as Map<String, dynamic>))
-          .toList();
-    }
-    return null;
   }
 
   Stream<MetalRates> watchRates() {
-    return _db.collection(_rates).doc('current').snapshots().map((doc) {
-      if (!doc.exists || doc.data() == null) return MetalRates.defaults();
-      return MetalRates.fromMap(doc.data()!);
-    });
+    return _pollDoc<MetalRates>(
+      path: '$_rates/current',
+      fromMap: (data) =>
+          data == null ? MetalRates.defaults() : MetalRates.fromMap(data),
+    );
   }
 
   static const _catalogDisplayDoc = 'catalog_display';
 
   Stream<CatalogDisplaySettings> watchCatalogDisplaySettings() {
-    return _db
-        .collection(_meta)
-        .doc(_catalogDisplayDoc)
-        .snapshots()
-        .map((doc) => CatalogDisplaySettings.fromMap(doc.data()));
+    return _pollDoc<CatalogDisplaySettings>(
+      path: '$_meta/$_catalogDisplayDoc',
+      fromMap: CatalogDisplaySettings.fromMap,
+    );
   }
 
   Future<CatalogDisplaySettings> getCatalogDisplaySettings() async {
-    final doc =
-        await _db.collection(_meta).doc(_catalogDisplayDoc).get();
-    return CatalogDisplaySettings.fromMap(doc.data());
+    final data = await _fetchDocWithFallback('$_meta/$_catalogDisplayDoc');
+    return CatalogDisplaySettings.fromMap(data);
   }
 
   Future<void> saveCatalogDisplaySettings(
@@ -392,16 +377,15 @@ class ProductService {
   static const _shopSettingsDoc = 'shop_settings';
 
   Stream<ShopSettings> watchShopSettings() {
-    return _db
-        .collection(_meta)
-        .doc(_shopSettingsDoc)
-        .snapshots()
-        .map((doc) => ShopSettings.fromMap(doc.data()));
+    return _pollDoc<ShopSettings>(
+      path: '$_meta/$_shopSettingsDoc',
+      fromMap: ShopSettings.fromMap,
+    );
   }
 
   Future<ShopSettings> getShopSettings() async {
-    final doc = await _db.collection(_meta).doc(_shopSettingsDoc).get();
-    return ShopSettings.fromMap(doc.data());
+    final data = await _fetchDocWithFallback('$_meta/$_shopSettingsDoc');
+    return ShopSettings.fromMap(data);
   }
 
   Future<void> saveShopSettings(ShopSettings settings) async {
@@ -417,9 +401,9 @@ class ProductService {
   }
 
   Future<MetalRates> getRates() async {
-    final doc = await _db.collection(_rates).doc('current').get();
-    if (!doc.exists || doc.data() == null) return MetalRates.defaults();
-    return MetalRates.fromMap(doc.data()!);
+    final data = await _fetchDocWithFallback('$_rates/current');
+    if (data == null) return MetalRates.defaults();
+    return MetalRates.fromMap(data);
   }
 
   Future<void> updateRates(MetalRates rates, {String? updatedBy}) async {

@@ -2,26 +2,72 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/banner_model.dart';
 import '../models/product_model.dart';
+import 'firestore_rest.dart';
 
 class BannerService {
   BannerService({FirebaseFirestore? firestore})
       : _db = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _db;
+  late final FirestoreRest _rest = FirestoreRest(_db);
+
+  /// See `ProductService._nativeTimeout` — bounds native reads that have a
+  /// REST fallback so a stuck gRPC channel can't hang forever without ever
+  /// giving the fallback a chance to run.
+  static const _nativeTimeout = Duration(seconds: 8);
   static const _banners = 'banners';
 
-  Stream<List<BannerModel>> watchActiveBanners() {
-    return _db
-        .collection(_banners)
-        .where('active', isEqualTo: true)
-        .snapshots()
-        .map((snap) {
-      final list = snap.docs
-          .map((d) => BannerModel.fromMap(d.id, d.data()))
-          .toList()
-        ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
-      return list;
-    });
+  List<BannerModel> _sorted(Iterable<BannerModel> banners) {
+    return banners.toList()
+      ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+  }
+
+  /// Polls instead of using a live [snapshots] listener, with a plain HTTPS
+  /// REST fallback when the native path comes back empty — see
+  /// `ProductService.watchProducts` for the full explanation: on some
+  /// networks the native gRPC SDK gets stuck believing it is offline and
+  /// silently serves an empty cache instead of throwing, which would leave
+  /// the home screen with no banners at all.
+  Stream<List<BannerModel>> watchActiveBanners({
+    Duration pollInterval = const Duration(seconds: 15),
+  }) async* {
+    List<BannerModel>? last;
+    while (true) {
+      List<BannerModel>? fetched;
+      try {
+        final snap = await _db
+            .collection(_banners)
+            .where('active', isEqualTo: true)
+            .get()
+            .timeout(_nativeTimeout);
+        if (snap.docs.isNotEmpty) {
+          fetched = _sorted(
+            snap.docs.map((d) => BannerModel.fromMap(d.id, d.data())),
+          );
+        }
+      } catch (_) {
+        // Fall through to the REST fallback below.
+      }
+      if (fetched == null) {
+        try {
+          final entries = await _rest.fetchCollection(_banners);
+          final active = entries
+              .map((e) => BannerModel.fromMap(e.key, e.value))
+              .where((b) => b.active);
+          if (active.isNotEmpty) fetched = _sorted(active);
+        } catch (_) {
+          // Both paths came up empty this cycle; keep showing the last
+          // good list instead of blanking the home screen.
+        }
+      }
+      if (fetched != null) {
+        last = fetched;
+        yield last;
+      } else if (last == null) {
+        yield const [];
+      }
+      await Future<void>.delayed(pollInterval);
+    }
   }
 
   Stream<List<BannerModel>> watchAllBanners() {

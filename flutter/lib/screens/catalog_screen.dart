@@ -43,6 +43,25 @@ class _CatalogScreenState extends State<CatalogScreen> {
   late final ProductService _productService = ProductService();
   late final BannerService _bannerService = BannerService();
   late final OrderService _orderService = OrderService();
+
+  // Cached once (not created inline inside a StreamBuilder's builder
+  // callback): these streams poll/retry over many seconds on flaky
+  // networks (see ProductService.watchProducts). If a fresh Stream were
+  // created on every rebuild — which nesting them inside each other's
+  // `builder` causes, since any outer stream emitting rebuilds everything
+  // below it — every StreamBuilder would keep resubscribing and
+  // restarting its polling loop from zero before a slow fetch ever had a
+  // chance to finish, leaving the catalog stuck "Loading…" forever.
+  late final Stream<ShopSettings> _shopSettingsStream =
+      _productService.watchShopSettings();
+  late final Stream<CatalogDisplaySettings> _catalogDisplayStream =
+      _productService.watchCatalogDisplaySettings();
+  late final Stream<MetalRates> _ratesStream = _productService.watchRates();
+  late final Stream<List<ProductModel>> _productsStream =
+      _productService.watchProducts();
+  late final Stream<List<BannerModel>> _bannersStream =
+      _bannerService.watchActiveBanners();
+
   Future<void>? _seedFuture;
   bool _adminRedirecting = false;
 
@@ -415,30 +434,30 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     },
                     onLogout: _logout,
                   ),
-                  _RatesScrollMessage(service: _productService),
+                  _RatesScrollMessage(ratesStream: _ratesStream),
                 ],
               ),
             ),
           ),
           Expanded(
             child: StreamBuilder<ShopSettings>(
-              stream: _productService.watchShopSettings(),
+              stream: _shopSettingsStream,
               builder: (context, shopSnap) {
                 final onlineMode = shopSnap.data?.onlineMode ?? true;
                 return StreamBuilder<CatalogDisplaySettings>(
-              stream: _productService.watchCatalogDisplaySettings(),
+              stream: _catalogDisplayStream,
               builder: (context, displaySnap) {
                 final display =
                     displaySnap.data ?? CatalogDisplaySettings.defaults();
                 return StreamBuilder<MetalRates>(
-              stream: _productService.watchRates(),
+              stream: _ratesStream,
               builder: (context, ratesSnap) {
                 if (!ratesSnap.hasData) {
                   return BrandedLoading(message: 'Loading…');
                 }
                 final rates = ratesSnap.data!;
                 return StreamBuilder<List<ProductModel>>(
-              stream: _productService.watchProducts(),
+              stream: _productsStream,
               builder: (context, snap) {
                 if (snap.connectionState == ConnectionState.waiting &&
                     !snap.hasData) {
@@ -473,7 +492,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                         // banner + catalog continue below — unchanged structure
                         SliverToBoxAdapter(
                           child: StreamBuilder<List<BannerModel>>(
-                            stream: _bannerService.watchActiveBanners(),
+                            stream: _bannersStream,
                             builder: (context, bannerSnap) {
                               final banners = bannerSnap.data ?? [];
                               if (banners.isEmpty) {
@@ -864,16 +883,16 @@ class _SectionLabel extends StatelessWidget {
 }
 
 class _RatesScrollMessage extends StatelessWidget {
-  const _RatesScrollMessage({required this.service});
+  const _RatesScrollMessage({required this.ratesStream});
 
-  final ProductService service;
+  final Stream<MetalRates> ratesStream;
 
   @override
   Widget build(BuildContext context) {
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
 
     return StreamBuilder<MetalRates>(
-      stream: service.watchRates(),
+      stream: ratesStream,
       builder: (context, snap) {
         final rates = snap.data ?? MetalRates.defaults();
         final g24 = rates.gold24kPerGram > 0

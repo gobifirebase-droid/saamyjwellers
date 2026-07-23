@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/user_model.dart';
+import 'firestore_rest.dart';
 import 'password_hasher.dart';
 
 class AuthService {
@@ -9,6 +10,14 @@ class AuthService {
       : _db = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _db;
+  late final FirestoreRest _rest = FirestoreRest(_db);
+
+  /// Some networks leave the native gRPC channel stuck "offline" without
+  /// ever throwing — a `.get()` call just hangs forever instead of failing,
+  /// which would also stop the plain-HTTPS REST fallback from ever running.
+  /// Every native read that has a REST fallback (or must never block app
+  /// boot, like [seedAdminIfMissing]) is bounded by this.
+  static const _nativeTimeout = Duration(seconds: 8);
   static const _users = 'users';
   static const _sessionUserId = 'session_user_id';
   static const _sessionUsername = 'session_username';
@@ -117,19 +126,50 @@ class AuthService {
     required String password,
   }) async {
     final normalized = username.trim().toLowerCase();
-    final snap = await _db
-        .collection(_users)
-        .where('username', isEqualTo: normalized)
-        .limit(1)
-        .get();
 
-    if (snap.docs.isEmpty) {
+    String? id;
+    Map<String, dynamic>? data;
+    try {
+      final snap = await _db
+          .collection(_users)
+          .where('username', isEqualTo: normalized)
+          .limit(1)
+          .get()
+          .timeout(_nativeTimeout);
+      if (snap.docs.isNotEmpty) {
+        id = snap.docs.first.id;
+        data = snap.docs.first.data();
+      }
+    } catch (_) {
+      // Fall through to the REST fallback below.
+    }
+
+    if (data == null) {
+      // Native query returned nothing. On some networks the gRPC SDK gets
+      // stuck believing it is offline and silently serves an empty result
+      // instead of really checking the server (see FirestoreRest) — retry
+      // via a plain HTTPS REST query before concluding the login is wrong.
+      try {
+        final entries = await _rest.queryEquals(
+          collection: _users,
+          field: 'username',
+          value: normalized,
+          limit: 1,
+        );
+        if (entries.isNotEmpty) {
+          id = entries.first.key;
+          data = entries.first.value;
+        }
+      } catch (_) {
+        // Both paths failed; fall through to the "invalid" error below.
+      }
+    }
+
+    if (id == null || data == null) {
       throw Exception('Invalid username or password.');
     }
 
-    final doc = snap.docs.first;
-    final data = Map<String, dynamic>.from(doc.data());
-    final user = UserModel.fromMap(doc.id, data);
+    final user = UserModel.fromMap(id, data);
 
     final ok = PasswordHasher.verify(
       password: password,
@@ -158,7 +198,11 @@ class AuthService {
         passwordAlgo: record.algo,
       );
     }
-    await doc.reference.update(upgrades);
+    try {
+      await _db.collection(_users).doc(id).update(upgrades);
+    } catch (_) {
+      // Housekeeping upgrade only — don't block a successful login on it.
+    }
     await _saveSession(next);
     return next;
   }
@@ -236,15 +280,31 @@ class AuthService {
     final id = prefs.getString(_sessionUserId);
     if (id == null) return null;
 
+    Map<String, dynamic>? data;
     try {
-      final doc = await _db.collection(_users).doc(id).get();
-      if (doc.exists && doc.data() != null) {
-        final user = UserModel.fromMap(doc.id, doc.data()!);
-        await _saveSession(user);
-        return user;
-      }
+      final doc =
+          await _db.collection(_users).doc(id).get().timeout(_nativeTimeout);
+      if (doc.exists && doc.data() != null) data = doc.data();
     } catch (_) {
-      // Network / permission errors: do not trust offline admin elevation.
+      // Fall through to the REST fallback below.
+    }
+
+    if (data == null) {
+      // Native read came back empty — could be a genuinely deleted user,
+      // or the gRPC SDK stuck "offline" silently serving an empty cache
+      // (see FirestoreRest). Confirm via a plain HTTPS REST read before
+      // logging the device out and losing a perfectly valid session.
+      try {
+        data = await _rest.fetchDoc('$_users/$id');
+      } catch (_) {
+        // Both paths failed; treat as "could not verify" below.
+      }
+    }
+
+    if (data != null) {
+      final user = UserModel.fromMap(id, data);
+      await _saveSession(user);
+      return user;
     }
 
     // Session without a live user document is invalid (prevents isAdmin spoofing).
@@ -263,19 +323,32 @@ class AuthService {
   /// Ensures existing admin docs do not keep plaintext passwords.
   /// Does **not** create a default `admin` / `admin123` account (store policy).
   /// Runs at most once per device to avoid a 200-user scan on every cold start.
+  ///
+  /// This is best-effort housekeeping only — it must never delay app boot
+  /// (the splash screen awaits this before showing the catalog/login), so
+  /// any failure or timeout is swallowed and simply retried on the next
+  /// cold start rather than left to hang indefinitely.
   Future<void> seedAdminIfMissing() async {
     final prefs = await SharedPreferences.getInstance();
     const flag = 'plaintext_password_cleanup_v1';
     if (prefs.getBool(flag) == true) return;
 
-    final snap = await _db.collection(_users).limit(200).get();
-    for (final doc in snap.docs) {
-      final data = doc.data();
-      if (data.containsKey('password')) {
-        await doc.reference.update({'password': FieldValue.delete()});
+    try {
+      final snap = await _db
+          .collection(_users)
+          .limit(200)
+          .get()
+          .timeout(_nativeTimeout);
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        if (data.containsKey('password')) {
+          await doc.reference.update({'password': FieldValue.delete()});
+        }
       }
+      await prefs.setBool(flag, true);
+    } catch (_) {
+      // Offline / stuck channel — skip for now and retry next cold start.
     }
-    await prefs.setBool(flag, true);
   }
 
   Future<void> _saveSession(UserModel user) async {

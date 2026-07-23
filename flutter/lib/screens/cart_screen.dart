@@ -26,6 +26,11 @@ class _CartScreenState extends State<CartScreen> {
   bool _buying = false;
   final _orderService = OrderService();
   final _productService = ProductService();
+  // Cached once so cart-quantity setStates don't tear down and restart the
+  // underlying poll/REST-fallback loop before it can finish (see
+  // CatalogScreen for the full explanation).
+  late final Stream<ShopSettings> _shopSettingsStream =
+      _productService.watchShopSettings();
 
   Future<_CheckoutDetails?> _askDeliveryDetails(String defaultMobile) async {
     return showDialog<_CheckoutDetails>(
@@ -224,7 +229,7 @@ class _CartScreenState extends State<CartScreen> {
                 ),
               )
             : StreamBuilder<ShopSettings>(
-                stream: _productService.watchShopSettings(),
+                stream: _shopSettingsStream,
                 builder: (context, settingsSnap) {
                   final online = settingsSnap.data?.onlineMode ?? true;
                   return Column(

@@ -21,6 +21,11 @@ class AdminProductsScreen extends StatefulWidget {
 class _AdminProductsScreenState extends State<AdminProductsScreen> {
   final _service = ProductService();
   final _productIdCtrl = TextEditingController();
+  // Cached once so filter/UI setStates don't tear down and restart the
+  // underlying poll/REST-fallback loop before it can finish (see
+  // ProductService.watchProducts / CatalogScreen for the full explanation).
+  late final Stream<List<ProductModel>> _productsStream =
+      _service.watchProducts();
 
   /// Draft filter values (edited before Apply).
   String _draftType = 'All';
@@ -460,7 +465,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                     ),
                   )
                 : StreamBuilder<List<ProductModel>>(
-                    stream: _service.watchProducts(),
+                    stream: _productsStream,
                     builder: (context, snap) {
                       if (snap.hasError) {
                         return Center(
