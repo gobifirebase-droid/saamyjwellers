@@ -173,11 +173,17 @@ img.Image _fitWholeIntoBox(
 /// Re-compress so Firestore accepts the document.
 ///
 /// Skips work when [bytes] are already under the size budget (JPEG).
+///
+/// Kept deliberately small: this is the catalog-grid thumbnail, downloaded
+/// for *every* product on every catalog load (no Firebase Storage on the
+/// free Spark plan, so the image lives inline in the Firestore document).
+/// A tight budget here is what keeps a 500+ product catalog fast and safe
+/// on low-RAM phones.
 Future<Uint8List> compressForFirestore(
   Uint8List bytes, {
   bool force = false,
-  int maxBytes = 220 * 1024,
-  int maxSide = 900,
+  int maxBytes = 70 * 1024,
+  int maxSide = 640,
 }) async {
   if (!force && bytes.lengthInBytes <= maxBytes && _looksLikeJpeg(bytes)) {
     return bytes;
@@ -193,11 +199,15 @@ Future<Uint8List> compressForFirestore(
 }
 
 /// Lighter encode for hover / full-view image (smaller & faster than catalog).
-Future<Uint8List> compressFullPreviewForFirestore(Uint8List bytes) {
+Future<Uint8List> compressFullPreviewForFirestore(
+  Uint8List bytes, {
+  bool force = false,
+}) {
   return compressForFirestore(
     bytes,
-    maxBytes: 140 * 1024,
-    maxSide: 720,
+    force: force,
+    maxBytes: 90 * 1024,
+    maxSide: 600,
   );
 }
 

@@ -1,9 +1,18 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:sammy_jewellers/core/firestore/firestore_paths.dart';
 import 'package:sammy_jewellers/data/models/cart_item.dart';
 import 'package:sammy_jewellers/data/models/enquiry_model.dart';
 import 'package:sammy_jewellers/data/repositories/shop_settings_repository.dart';
 import 'package:sammy_jewellers/data/services/email_service.dart';
+
+/// Result of submitting an enquiry (saved immediately; email is background).
+class SubmitEnquiryResult {
+  const SubmitEnquiryResult({required this.enquiryId});
+
+  final String enquiryId;
+}
 
 /// Firestore access for the `enquiries` collection (offline / interest mode).
 class EnquiryRepository {
@@ -12,18 +21,19 @@ class EnquiryRepository {
     EmailService? emailService,
     ShopSettingsRepository? shopSettingsRepository,
   })  : _db = firestore ?? FirebaseFirestore.instance,
-        _email = emailService ?? EmailService(),
+        _email = emailService ?? EmailService(shopSettingsRepository: shopSettingsRepository),
         _shopSettings = shopSettingsRepository ?? ShopSettingsRepository(firestore: firestore);
 
   final FirebaseFirestore _db;
   final EmailService _email;
   final ShopSettingsRepository _shopSettings;
 
-  CollectionReference<Map<String, dynamic>> get _enquiries => _db.collection(FirestorePaths.enquiries);
+  CollectionReference<Map<String, dynamic>> get _enquiries =>
+      _db.collection(FirestorePaths.enquiries);
 
-  /// Saves an enquiry and emails the shop with the product details. Used
-  /// when online ordering is off, so sales can follow up directly.
-  Future<String> submitInterest({
+  /// Saves an enquiry and returns immediately. Shop email is sent in the
+  /// background; failures are stored on the document for Admin → Pending emails.
+  Future<SubmitEnquiryResult> submitInterest({
     required String customerName,
     required String mobileNumber,
     required String city,
@@ -42,20 +52,23 @@ class EnquiryRepository {
     if (cityValue.isEmpty) throw Exception('City is required.');
 
     final shop = await _shopSettings.get();
-    final notifyEmail = shop.enquiryNotifyEmail;
+    final notifyEmails = shop.enquiryNotifyEmails;
+    final notifyEmail = notifyEmails.join(', ');
     final approxTotal = items.fold<double>(0, (acc, item) => acc + item.linePaidTotal);
     final now = DateTime.now();
     final doc = _enquiries.doc();
     final productIds = items.map((e) => e.product.id).where((s) => s.isNotEmpty).toList();
     final productCodes =
         items.map((e) => e.product.displayProductId).where((s) => s.isNotEmpty).toList();
+    final customerEmail = email.trim();
+    final customerNotes = notes.trim();
 
     await doc.set({
       'customerName': name,
       'mobileNumber': mobile,
-      'email': email.trim(),
+      'email': customerEmail,
       'city': cityValue,
-      'notes': notes.trim(),
+      'notes': customerNotes,
       'userId': userId ?? '',
       'username': username ?? '',
       'items': items.map((e) => e.toMap()).toList(),
@@ -69,28 +82,57 @@ class EnquiryRepository {
       'shopNotifyEmail': notifyEmail,
     });
 
-    try {
-      await _email.sendInterestEmail(
+    unawaited(
+      _deliverInterestEmail(
         enquiryId: doc.id,
         customerName: name,
         mobile: mobile,
-        email: email.trim(),
+        email: customerEmail,
         city: cityValue,
-        notes: notes.trim(),
+        notes: customerNotes,
         items: items,
-        notifyEmail: notifyEmail,
+        notifyEmails: notifyEmails,
+      ),
+    );
+
+    return SubmitEnquiryResult(enquiryId: doc.id);
+  }
+
+  Future<void> _deliverInterestEmail({
+    required String enquiryId,
+    required String customerName,
+    required String mobile,
+    required String email,
+    required String city,
+    required String notes,
+    required List<CartItem> items,
+    required List<String> notifyEmails,
+  }) async {
+    try {
+      await _email.sendInterestEmail(
+        enquiryId: enquiryId,
+        customerName: customerName,
+        mobile: mobile,
+        email: email,
+        city: city,
+        notes: notes,
+        items: items,
+        notifyEmails: notifyEmails,
       );
-      await doc.update({
+      await _enquiries.doc(enquiryId).update({
         'emailNotified': true,
         'emailNotifiedAt': DateTime.now().toIso8601String(),
         'emailError': FieldValue.delete(),
+        'shopNotifyEmail': notifyEmails.join(', '),
       });
     } catch (e) {
-      // Enquiry is saved; a failed notification email must not block the customer.
-      await doc.update({'emailNotified': false, 'emailError': e.toString()});
+      final err = e.toString().replaceFirst('Exception: ', '');
+      await _enquiries.doc(enquiryId).update({
+        'emailNotified': false,
+        'emailError': err,
+        'shopNotifyEmail': notifyEmails.join(', '),
+      });
     }
-
-    return doc.id;
   }
 
   Stream<List<EnquiryModel>> watchAllEnquiries({int limit = 200}) {
@@ -99,6 +141,12 @@ class EnquiryRepository {
       list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return list;
     });
+  }
+
+  Stream<List<EnquiryModel>> watchPendingEmail({int limit = 200}) {
+    return watchAllEnquiries(limit: limit).map(
+      (list) => list.where((e) => !e.emailNotified).toList(growable: false),
+    );
   }
 
   Future<void> updateStatus(String enquiryId, String status) async {
@@ -110,6 +158,28 @@ class EnquiryRepository {
 
   Future<void> deleteEnquiry(String enquiryId) async {
     await _enquiries.doc(enquiryId).delete();
+  }
+
+  Future<void> resendEmail(EnquiryModel enquiry) async {
+    final shop = await _shopSettings.get();
+    final notifyEmails = shop.enquiryNotifyEmails;
+    try {
+      await _email.sendInterestEmailForEnquiry(enquiry, notifyEmails: notifyEmails);
+      await _enquiries.doc(enquiry.id).update({
+        'emailNotified': true,
+        'emailNotifiedAt': DateTime.now().toIso8601String(),
+        'emailError': FieldValue.delete(),
+        'shopNotifyEmail': notifyEmails.join(', '),
+      });
+    } catch (e) {
+      final err = e.toString().replaceFirst('Exception: ', '');
+      await _enquiries.doc(enquiry.id).update({
+        'emailNotified': false,
+        'emailError': err,
+        'shopNotifyEmail': notifyEmails.join(', '),
+      });
+      rethrow;
+    }
   }
 
   Future<int> clearAllEnquiries() async {

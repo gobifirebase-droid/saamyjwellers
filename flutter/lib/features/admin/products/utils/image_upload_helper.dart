@@ -268,6 +268,11 @@ Future<Uint8List?> _pickFromComputerFolders() async {
 
 /// Encodes the (already processed/compressed) image bytes as a Firestore
 /// data-URL via [ImageService].
+///
+/// Kept as a plain base64 data-URL for now (project stays on the free
+/// Spark plan — Cloud Storage requires the paid Blaze plan). See
+/// `product_image_processor.dart` for the size budgets that keep these
+/// documents small enough for the catalog to load fast without Storage.
 Future<String?> uploadPickedImage({required Uint8List bytes}) {
   ensureSupportedImage(bytes: bytes);
   return ImageService().encodeImage(bytes: bytes, contentType: 'image/jpeg');

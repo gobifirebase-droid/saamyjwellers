@@ -29,6 +29,7 @@ service cloud.firestore {
     //   allow create: if true;
     //   allow read, update, delete: if isAdmin();
     // }
+    // match /store_orders/{id} { allow read, write: if isAdmin(); }
     // match /enquiries/{id} {
     //   allow create: if true;
     //   allow read, update, delete: if isAdmin();

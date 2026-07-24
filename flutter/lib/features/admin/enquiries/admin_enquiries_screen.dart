@@ -196,6 +196,21 @@ class _AdminEnquiriesScreenState extends State<AdminEnquiriesScreen> {
     }
   }
 
+  Future<void> _resendEmail(EnquiryModel enquiry) async {
+    try {
+      await _repo.resendEmail(enquiry);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enquiry email resent to shop inbox')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Email failed: ${e.toString().replaceFirst('Exception: ', '')}')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
@@ -392,6 +407,7 @@ class _AdminEnquiriesScreenState extends State<AdminEnquiriesScreen> {
                             dateFmt: dateFmt,
                             onStatus: (status) => _setStatus(e, status),
                             onDelete: () => _delete(e),
+                            onResendEmail: () => _resendEmail(e),
                           );
                         },
                       ),
@@ -411,6 +427,7 @@ class _EnquiryCard extends StatelessWidget {
     required this.dateFmt,
     required this.onStatus,
     required this.onDelete,
+    required this.onResendEmail,
   });
 
   final EnquiryModel enquiry;
@@ -418,6 +435,7 @@ class _EnquiryCard extends StatelessWidget {
   final DateFormat dateFmt;
   final ValueChanged<String> onStatus;
   final VoidCallback onDelete;
+  final VoidCallback onResendEmail;
 
   @override
   Widget build(BuildContext context) {
@@ -442,10 +460,19 @@ class _EnquiryCard extends StatelessWidget {
                   ),
                 ),
                 _StatusBadge(status: e.status),
-                IconButton(
-                  tooltip: 'Delete',
-                  onPressed: onDelete,
-                  icon: Icon(Icons.delete_outline, color: Colors.red.shade600),
+                PopupMenuButton<String>(
+                  tooltip: 'More',
+                  onSelected: (value) {
+                    if (value == 'resend') onResendEmail();
+                    if (value == 'delete') onDelete();
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'resend', child: Text('Resend email to shop')),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text('Delete', style: TextStyle(color: Colors.red.shade700)),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -456,6 +483,17 @@ class _EnquiryCard extends StatelessWidget {
             Text('City: ${e.city.isEmpty ? '—' : e.city}'),
             Text('Products: ${e.productsLabel.isEmpty ? '—' : e.productsLabel}'),
             Text('Approx: ${currency.format(e.approxTotal)}'),
+            const SizedBox(height: 4),
+            Text(
+              e.emailNotified ? 'Shop email: sent' : 'Shop email: not sent',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: e.emailNotified ? Colors.green.shade700 : Colors.orange.shade800,
+              ),
+            ),
+            if (!e.emailNotified && e.emailError.isNotEmpty)
+              Text(e.emailError, style: TextStyle(fontSize: 11, color: Colors.red.shade700)),
             if (e.notes.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text('Notes: ${e.notes}', style: const TextStyle(fontSize: 12)),
@@ -492,6 +530,11 @@ class _EnquiryCard extends StatelessWidget {
                   onPressed: e.status == 'closed' ? null : () => onStatus('closed'),
                   style: FilledButton.styleFrom(backgroundColor: AppColors.deepGold),
                   child: const Text('Close'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onResendEmail,
+                  icon: const Icon(Icons.mail_outline, size: 16),
+                  label: const Text('Resend email'),
                 ),
               ],
             ),

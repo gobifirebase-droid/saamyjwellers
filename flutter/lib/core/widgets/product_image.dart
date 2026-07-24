@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
@@ -86,18 +87,19 @@ class AppStoredImage extends StatelessWidget {
         final cacheH = h.isFinite && h > 0 ? (h * dpr).round().clamp(48, 1200) : null;
 
         if (value.startsWith('http://') || value.startsWith('https://')) {
-          return Image.network(
-            value,
+          // Disk-cached (not just in-memory): once a Storage-hosted product
+          // photo is downloaded once, reopening the app renders it instantly
+          // with no repeat network fetch.
+          return CachedNetworkImage(
+            imageUrl: value,
             fit: fit,
-            cacheWidth: cacheW,
-            cacheHeight: cacheH,
-            errorBuilder: (context, error, stackTrace) => fallback,
-            loadingBuilder: (context, child, progress) {
-              if (progress == null) return child;
-              return const Center(
-                child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
-              );
-            },
+            memCacheWidth: cacheW,
+            memCacheHeight: cacheH,
+            fadeInDuration: Duration.zero,
+            errorWidget: (context, url, error) => fallback,
+            placeholder: (context, url) => const Center(
+              child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+            ),
           );
         }
 

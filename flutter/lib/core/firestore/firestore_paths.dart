@@ -10,6 +10,7 @@ class FirestorePaths {
   static const rateHistory = 'rate_history';
   static const banners = 'banners';
   static const orders = 'orders';
+  static const storeOrders = 'store_orders';
   static const enquiries = 'enquiries';
 
   static const meta = 'meta';

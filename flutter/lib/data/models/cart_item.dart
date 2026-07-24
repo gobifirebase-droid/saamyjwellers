@@ -117,6 +117,7 @@ class OrderModel {
   final String status;
   final DateTime placedAt;
   final bool emailNotified;
+  final String emailError;
 
   const OrderModel({
     required this.id,
@@ -135,6 +136,7 @@ class OrderModel {
     required this.status,
     required this.placedAt,
     this.emailNotified = false,
+    this.emailError = '',
   });
 
   double get totalWeightGrams =>
@@ -197,6 +199,7 @@ class OrderModel {
           ) ??
           DateTime.now(),
       emailNotified: map['emailNotified'] as bool? ?? false,
+      emailError: map['emailError'] as String? ?? '',
     );
   }
 }

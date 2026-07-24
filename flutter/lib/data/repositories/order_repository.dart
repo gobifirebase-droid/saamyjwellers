@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:sammy_jewellers/core/firestore/firestore_paths.dart';
 import 'package:sammy_jewellers/data/models/cart_item.dart';
@@ -12,7 +14,7 @@ class OrderRepository {
     EmailService? emailService,
     ShopSettingsRepository? shopSettingsRepository,
   })  : _db = firestore ?? FirebaseFirestore.instance,
-        _email = emailService ?? EmailService(),
+        _email = emailService ?? EmailService(shopSettingsRepository: shopSettingsRepository),
         _shopSettings = shopSettingsRepository ?? ShopSettingsRepository(firestore: firestore);
 
   final FirebaseFirestore _db;
@@ -21,8 +23,11 @@ class OrderRepository {
 
   static const paymentMethodPayAtStore = 'pay_at_store';
 
-  CollectionReference<Map<String, dynamic>> get _orders => _db.collection(FirestorePaths.orders);
+  CollectionReference<Map<String, dynamic>> get _orders =>
+      _db.collection(FirestorePaths.orders);
 
+  /// Saves the order and returns immediately. Shop email is sent in the
+  /// background; failures appear under Admin → Pending emails.
   Future<OrderModel> placeOrder({
     required UserModel user,
     required List<CartItem> items,
@@ -65,7 +70,8 @@ class OrderRepository {
     );
 
     final shop = await _shopSettings.get();
-    final notifyEmail = shop.enquiryNotifyEmail;
+    final notifyEmails = shop.orderNotifyEmails;
+    final notifyEmail = notifyEmails.join(', ');
 
     await doc.set({
       'userId': order.userId,
@@ -88,19 +94,27 @@ class OrderRepository {
       'shopNotifyEmail': notifyEmail,
     });
 
+    unawaited(_deliverOrderEmail(order, notifyEmails));
+
+    return order;
+  }
+
+  Future<void> _deliverOrderEmail(OrderModel order, List<String> notifyEmails) async {
     try {
-      await _email.sendOrderPlacedEmail(order, notifyEmail: notifyEmail);
-      await doc.update({
+      await _email.sendOrderPlacedEmail(order, notifyEmails: notifyEmails);
+      await _orders.doc(order.id).update({
         'emailNotified': true,
         'emailNotifiedAt': DateTime.now().toIso8601String(),
         'emailError': FieldValue.delete(),
+        'shopNotifyEmail': notifyEmails.join(', '),
       });
     } catch (e) {
-      // Order is saved; a failed notification email must not block the customer.
-      await doc.update({'emailNotified': false, 'emailError': e.toString()});
+      await _orders.doc(order.id).update({
+        'emailNotified': false,
+        'emailError': e.toString().replaceFirst('Exception: ', ''),
+        'shopNotifyEmail': notifyEmails.join(', '),
+      });
     }
-
-    return order;
   }
 
   Stream<List<OrderModel>> watchAllOrders({int limit = 100}) {
@@ -109,6 +123,12 @@ class OrderRepository {
       list.sort((a, b) => b.placedAt.compareTo(a.placedAt));
       return list;
     });
+  }
+
+  Stream<List<OrderModel>> watchPendingEmail({int limit = 200}) {
+    return watchAllOrders(limit: limit).map(
+      (list) => list.where((e) => !e.emailNotified).toList(growable: false),
+    );
   }
 
   Future<void> updateStatus(String orderId, String status) async {
@@ -131,13 +151,24 @@ class OrderRepository {
 
   Future<void> resendOrderEmail(OrderModel order) async {
     final shop = await _shopSettings.get();
-    await _email.sendOrderPlacedEmail(order, notifyEmail: shop.enquiryNotifyEmail);
-    await _orders.doc(order.id).update({
-      'emailNotified': true,
-      'emailNotifiedAt': DateTime.now().toIso8601String(),
-      'emailError': FieldValue.delete(),
-      'shopNotifyEmail': shop.enquiryNotifyEmail,
-    });
+    final notifyEmails = shop.orderNotifyEmails;
+    try {
+      await _email.sendOrderPlacedEmail(order, notifyEmails: notifyEmails);
+      await _orders.doc(order.id).update({
+        'emailNotified': true,
+        'emailNotifiedAt': DateTime.now().toIso8601String(),
+        'emailError': FieldValue.delete(),
+        'shopNotifyEmail': notifyEmails.join(', '),
+      });
+    } catch (e) {
+      final err = e.toString().replaceFirst('Exception: ', '');
+      await _orders.doc(order.id).update({
+        'emailNotified': false,
+        'emailError': err,
+        'shopNotifyEmail': notifyEmails.join(', '),
+      });
+      rethrow;
+    }
   }
 
   Future<int> clearAllOrders() async {

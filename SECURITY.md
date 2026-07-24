@@ -49,9 +49,9 @@ Provide a Privacy Policy URL.
 
 If `admin` / `admin123` was ever used, change it immediately in Admin → Users (set a strong password).
 
-### 5. FormSubmit / email
+### 5. Email (EmailJS)
 
-Turn captcha on (or move mail to a backend) to reduce spam abuse of notify endpoints.
+Shop notifications use **EmailJS** (configured in Admin → Store control). Prefer restricting the public key / enabling non-browser API carefully. For higher security later, move sending to Cloud Functions.
 
 ## How passwords are stored now
 
@@ -64,7 +64,7 @@ Turn captcha on (or move mail to a backend) to reduce spam abuse of notify endpo
 
 ## Endpoints
 
-- Outbound email uses **HTTPS** (`formsubmit.co`).
+- Outbound email uses **HTTPS** (`api.emailjs.com`).
 - Product images should be **HTTPS** Firebase Storage URLs only.
 - Do not enable Android cleartext HTTP.
 

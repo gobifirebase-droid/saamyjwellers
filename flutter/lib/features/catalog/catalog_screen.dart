@@ -15,12 +15,9 @@ import 'package:sammy_jewellers/data/models/catalog_display_settings.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
 import 'package:sammy_jewellers/data/models/shop_settings.dart';
 import 'package:sammy_jewellers/data/models/user_model.dart';
-import 'package:sammy_jewellers/data/repositories/banner_repository.dart';
-import 'package:sammy_jewellers/data/repositories/catalog_display_repository.dart';
 import 'package:sammy_jewellers/data/repositories/enquiry_repository.dart';
-import 'package:sammy_jewellers/data/repositories/product_repository.dart';
-import 'package:sammy_jewellers/data/repositories/rate_repository.dart';
-import 'package:sammy_jewellers/data/repositories/shop_settings_repository.dart';
+import 'package:sammy_jewellers/data/repositories/product_repository.dart'
+    show ProductCatalog;
 import 'package:sammy_jewellers/features/admin/dashboard/admin_dashboard_screen.dart';
 import 'package:sammy_jewellers/features/admin/products/admin_product_form_screen.dart';
 import 'package:sammy_jewellers/features/auth/auth_gate.dart';
@@ -34,6 +31,7 @@ import 'package:sammy_jewellers/features/catalog/widgets/product_card.dart';
 import 'package:sammy_jewellers/features/catalog/widgets/rates_ticker.dart';
 import 'package:sammy_jewellers/state/auth_controller.dart';
 import 'package:sammy_jewellers/state/cart_controller.dart';
+import 'package:sammy_jewellers/state/catalog_data_controller.dart';
 
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({super.key});
@@ -43,31 +41,42 @@ class CatalogScreen extends StatefulWidget {
 }
 
 class _CatalogScreenState extends State<CatalogScreen> {
-  final ProductRepository _productRepository = ProductRepository();
-  final RateRepository _rateRepository = RateRepository();
-  final ShopSettingsRepository _shopSettingsRepository =
-      ShopSettingsRepository();
-  final CatalogDisplayRepository _catalogDisplayRepository =
-      CatalogDisplayRepository();
-  final BannerRepository _bannerRepository = BannerRepository();
   final EnquiryRepository _enquiryRepository = EnquiryRepository();
 
-  // Cached once (not created inline inside a StreamBuilder's builder
-  // callback): a fresh Stream on every rebuild would resubscribe every
-  // nested StreamBuilder from scratch on each outer emission.
-  late final Stream<ShopSettings> _shopSettingsStream =
-      _shopSettingsRepository.watch();
-  late final Stream<CatalogDisplaySettings> _catalogDisplayStream =
-      _catalogDisplayRepository.watch();
-  late final Stream<MetalRates> _ratesStream = _rateRepository.watchRates();
-  late final Stream<List<ProductModel>> _productsStream =
-      _productRepository.watchProducts();
-  late final Stream<List<BannerModel>> _bannersStream =
-      _bannerRepository.watchActiveBanners();
+  // Sourced from the app-lifetime CatalogDataController (see
+  // state/catalog_data_controller.dart) instead of being created here, so
+  // these Firestore listeners survive admin<->user mode switches — which
+  // recreate this screen — instead of cold-restarting every time.
+  late final CatalogDataController _catalogData;
+  late final Stream<ShopSettings> _shopSettingsStream;
+  late final Stream<CatalogDisplaySettings> _catalogDisplayStream;
+  late final Stream<MetalRates> _ratesStream;
+  late final Stream<List<ProductModel>> _productsStream;
+  late final Stream<List<BannerModel>> _bannersStream;
+
+  // Every category/filter change re-slices the same underlying list, but the
+  // CustomScrollView below keeps whatever scroll offset it already had —
+  // without this, switching categories could land you mid-scroll instead of
+  // at the top of the newly selected category.
+  final ScrollController _scrollController = ScrollController();
 
   bool _adminRedirecting = false;
 
-  String _category = 'All';
+  @override
+  void initState() {
+    super.initState();
+    _catalogData = context.read<CatalogDataController>();
+    _shopSettingsStream = _catalogData.shopSettingsStream;
+    _catalogDisplayStream = _catalogData.catalogDisplayStream;
+    _ratesStream = _catalogData.ratesStream;
+    _productsStream = _catalogData.productsStream;
+    _bannersStream = _catalogData.bannersStream;
+  }
+
+  // Default landing tab is "Coins" (per shop request) — customers can still
+  // tap any other category chip, and "Home" / "All products" still resets to
+  // the full catalog, not this default.
+  String _category = 'Coins';
   String? _bannerTypeFilter;
   /// Catalog weight preset: null = all. See [WeightPresets].
   String? _weightPreset;
@@ -103,7 +112,25 @@ class _CatalogScreenState extends State<CatalogScreen> {
     });
   }
 
-  void _resetVisible() => _visibleCount = _batchSize;
+  void _resetVisible() {
+    _visibleCount = _batchSize;
+    _scrollToTop();
+  }
+
+  void _scrollToTop() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+    );
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   Future<void> _openSignIn() async {
     await Navigator.of(context).push(
@@ -158,7 +185,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   Future<void> _deleteProduct(ProductModel product) async {
     final ok = await confirmDeleteProductDialog(context, product);
     if (!ok || !mounted) return;
-    await _productRepository.deleteProduct(product.id);
+    await _catalogData.productRepository.deleteProduct(product.id);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('${product.displayProductId} deleted')),
@@ -201,9 +228,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
       );
       if (!mounted) return;
       Navigator.of(context).pop(); // loading
-      final settings = await _shopSettingsRepository.get();
+      final settings = await _catalogData.shopSettingsRepository.get();
       if (!mounted) return;
-      await showEnquirySubmittedDialog(context: context, settings: settings);
+      await showEnquirySubmittedDialog(
+        context: context,
+        settings: settings,
+      );
     } catch (e) {
       if (!mounted) return;
       Navigator.of(context).pop(); // loading
@@ -276,7 +306,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     if (ProductBannerType.isNormal(type)) return;
     setState(() {
       _bannerTypeFilter = type;
-      _visibleCount = _batchSize;
+      _resetVisible();
     });
   }
 
@@ -288,7 +318,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       _audienceFilter = null;
       _weightPreset = null;
       _weightSort = 'none';
-      _visibleCount = _batchSize;
+      _resetVisible();
     });
   }
 
@@ -373,7 +403,18 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final isAdmin = context.select<AuthController, bool>((a) => a.isAdmin);
     final cartCount = context.select<CartController, int>((c) => c.itemCount);
 
-    if (shouldShowAdminShell) {
+    // Only the topmost (currently visible) CatalogScreen should redirect.
+    // Without this guard, a guest CatalogScreen left sitting *underneath* a
+    // pushed LoginScreen would also see `shouldShowAdminShell` flip to true
+    // on admin login and race LoginScreen's own explicit navigation to
+    // AdminDashboardScreen — two competing `pushAndRemoveUntil` calls could
+    // both land, leaving a stray CatalogScreen instance alive that kept a
+    // permanent listener on the cached data streams and starved the *real*
+    // (post-redirect) CatalogScreen of its replayed cache. Checking
+    // `isCurrent` means only one CatalogScreen instance — whichever is
+    // actually on screen — can ever trigger this redirect.
+    final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
+    if (shouldShowAdminShell && isCurrentRoute) {
       if (!_adminRedirecting) {
         _adminRedirecting = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -484,6 +525,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                               child: NotificationListener<ScrollNotification>(
                                 onNotification: _onScrollNotification,
                                 child: CustomScrollView(
+                                  controller: _scrollController,
                                   slivers: [
                                     SliverToBoxAdapter(
                                       child: HomeBannersSection(

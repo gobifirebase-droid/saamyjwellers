@@ -4,7 +4,7 @@ import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
 import 'package:sammy_jewellers/data/models/shop_settings.dart';
 import 'package:sammy_jewellers/data/repositories/shop_settings_repository.dart';
 
-/// Admin: online mode + store contact / enquiry email settings.
+/// Admin: online mode + store contact / enquiry & order email settings.
 class AdminShopSettingsScreen extends StatefulWidget {
   const AdminShopSettingsScreen({super.key});
 
@@ -14,9 +14,13 @@ class AdminShopSettingsScreen extends StatefulWidget {
 
 class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
   final _repo = ShopSettingsRepository();
-  final _notifyEmailCtrl = TextEditingController();
+  final _enquiryEmailCtrl = TextEditingController();
+  final _orderEmailCtrl = TextEditingController();
   final _contactEmailCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
+  final _emailJsServiceCtrl = TextEditingController();
+  final _emailJsTemplateCtrl = TextEditingController();
+  final _emailJsPublicKeyCtrl = TextEditingController();
 
   bool _loading = true;
   bool _saving = false;
@@ -30,9 +34,13 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
 
   @override
   void dispose() {
-    _notifyEmailCtrl.dispose();
+    _enquiryEmailCtrl.dispose();
+    _orderEmailCtrl.dispose();
     _contactEmailCtrl.dispose();
     _phoneCtrl.dispose();
+    _emailJsServiceCtrl.dispose();
+    _emailJsTemplateCtrl.dispose();
+    _emailJsPublicKeyCtrl.dispose();
     super.dispose();
   }
 
@@ -42,9 +50,13 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
       if (!mounted) return;
       setState(() {
         _onlineMode = s.onlineMode;
-        _notifyEmailCtrl.text = s.enquiryNotifyEmail;
+        _enquiryEmailCtrl.text = s.enquiryNotifyEmail;
+        _orderEmailCtrl.text = s.orderNotifyEmail;
         _contactEmailCtrl.text = s.storeContactEmail;
         _phoneCtrl.text = s.storeContactPhone;
+        _emailJsServiceCtrl.text = s.emailJsServiceId;
+        _emailJsTemplateCtrl.text = s.emailJsTemplateId;
+        _emailJsPublicKeyCtrl.text = s.emailJsPublicKey;
         _loading = false;
       });
     } catch (e) {
@@ -57,16 +69,26 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
   }
 
   Future<void> _save() async {
-    final notify = _notifyEmailCtrl.text.trim();
-    final contact = _contactEmailCtrl.text.trim();
-    final phone = _phoneCtrl.text.trim();
-    if (notify.isEmpty || !notify.contains('@')) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a valid enquiry / order email')),
-      );
+    final enquiryErr = ShopSettings.validateEmailListField(
+      _enquiryEmailCtrl.text,
+      label: 'enquiry notify',
+    );
+    if (enquiryErr != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(enquiryErr)));
       return;
     }
-    if (contact.isEmpty || !contact.contains('@')) {
+    final orderErr = ShopSettings.validateEmailListField(
+      _orderEmailCtrl.text,
+      label: 'order notify',
+    );
+    if (orderErr != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(orderErr)));
+      return;
+    }
+
+    final contact = _contactEmailCtrl.text.trim();
+    final phone = _phoneCtrl.text.trim();
+    if (contact.isEmpty || !ShopSettings.isValidEmail(contact)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter a valid store contact email')),
       );
@@ -84,14 +106,18 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
       await _repo.save(
         ShopSettings(
           onlineMode: _onlineMode,
-          enquiryNotifyEmail: notify,
+          enquiryNotifyEmail: _enquiryEmailCtrl.text,
+          orderNotifyEmail: _orderEmailCtrl.text,
           storeContactEmail: contact,
           storeContactPhone: phone,
+          emailJsServiceId: _emailJsServiceCtrl.text,
+          emailJsTemplateId: _emailJsTemplateCtrl.text,
+          emailJsPublicKey: _emailJsPublicKeyCtrl.text,
         ),
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Shop settings saved')),
+        const SnackBar(content: Text('Store control settings saved')),
       );
     } catch (e) {
       if (!mounted) return;
@@ -104,7 +130,7 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return AdminPageScaffold(
-      title: 'Shop settings',
+      title: 'Store control',
       actions: [
         TextButton(
           onPressed: _saving || _loading ? null : _save,
@@ -129,7 +155,10 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
                     padding: const EdgeInsets.all(16),
                     child: SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Online mode', style: TextStyle(fontWeight: FontWeight.w800)),
+                      title: const Text(
+                        'Accept online orders',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
                       subtitle: Text(
                         _onlineMode
                             ? 'ON — customers can Add / Buy / place orders'
@@ -152,23 +181,94 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text('Contact & email', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                      const Text(
+                        'Email config',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
                       const SizedBox(height: 6),
                       const Text(
-                        'Used for enquiry / order emails and customer-facing contact details.',
+                        'Separate inboxes for enquiries vs orders. '
+                        'Enter multiple addresses separated by comma or new line.',
                         style: TextStyle(fontSize: 12, color: Colors.black54),
                       ),
                       const SizedBox(height: 14),
                       TextField(
-                        controller: _notifyEmailCtrl,
+                        controller: _enquiryEmailCtrl,
                         keyboardType: TextInputType.emailAddress,
+                        minLines: 1,
+                        maxLines: 3,
                         decoration: const InputDecoration(
-                          labelText: 'Email for enquiry / order confirmation',
-                          hintText: ShopSettings.defaultEnquiryNotifyEmail,
+                          labelText: 'Enquiry notify emails',
+                          hintText: 'enquiry@shop.com, sales@shop.com',
+                          helperText: 'Product interest / enquire form notifications',
+                          helperMaxLines: 2,
                           isDense: true,
                         ),
                       ),
                       const SizedBox(height: 12),
+                      TextField(
+                        controller: _orderEmailCtrl,
+                        keyboardType: TextInputType.emailAddress,
+                        minLines: 1,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          labelText: 'Order notify emails',
+                          hintText: 'orders@shop.com, counter@shop.com',
+                          helperText: 'Online cart orders + in-store orders (+ day close)',
+                          helperMaxLines: 2,
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      const Text(
+                        'EmailJS (shop notifications)',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Create a free EmailJS account, add an email service + template with '
+                        '{{to_email}}, {{subject}}, {{message}}. In Account → Security, allow '
+                        'API for non-browser applications. Paste IDs below.',
+                        style: TextStyle(fontSize: 12, color: Colors.black54, height: 1.35),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _emailJsServiceCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'EmailJS Service ID',
+                          hintText: 'service_xxxxxxx',
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _emailJsTemplateCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'EmailJS Template ID',
+                          hintText: 'template_xxxxxxx',
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _emailJsPublicKeyCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'EmailJS Public Key',
+                          hintText: 'Your public key',
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      const Text(
+                        'Customer-facing contact',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Shown to customers after enquiry submit and in About / Contact.',
+                        style: TextStyle(fontSize: 12, color: Colors.black54),
+                      ),
+                      const SizedBox(height: 14),
                       TextField(
                         controller: _contactEmailCtrl,
                         keyboardType: TextInputType.emailAddress,
@@ -194,7 +294,10 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
                 const SizedBox(height: 16),
                 FilledButton(
                   onPressed: _saving ? null : _save,
-                  style: FilledButton.styleFrom(backgroundColor: AppColors.deepGold, minimumSize: const Size.fromHeight(48)),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.deepGold,
+                    minimumSize: const Size.fromHeight(48),
+                  ),
                   child: _saving
                       ? const SizedBox(
                           width: 22,
@@ -206,8 +309,8 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
                 const SizedBox(height: 12),
                 Text(
                   _onlineMode
-                      ? 'Customers can place orders from the cart. Order emails go to the enquiry/order email above.'
-                      : 'Customers see only Enquire on product cards. After submit they are shown store contact email and phone.',
+                      ? 'Customers can place orders from the cart. Order emails go to the order notify list above.'
+                      : 'Customers see only Enquire on product cards. Enquiry emails go to the enquiry notify list above.',
                   style: const TextStyle(color: Colors.black54, height: 1.4),
                 ),
               ],

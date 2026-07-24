@@ -38,7 +38,10 @@ class _CartScreenState extends State<CartScreen> {
     if (!mounted) return;
     final settings = await _shopSettingsRepository.get();
     if (!mounted) return;
-    await showEnquirySubmittedDialog(context: context, settings: settings);
+    await showEnquirySubmittedDialog(
+      context: context,
+      settings: settings,
+    );
   }
 
   Future<void> _submitInterest() async {
@@ -111,31 +114,25 @@ class _CartScreenState extends State<CartScreen> {
     );
     if (delivery == null || !mounted) return;
 
-    setState(() => _buying = true);
-    try {
-      final order = await _orderRepository.placeOrder(
-        user: user,
-        items: cart.items,
-        deliveryAddress: delivery.address,
-        mobileNumber: delivery.mobile,
-        city: delivery.city,
-        pincode: delivery.pincode,
-      );
-      cart.clear();
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => OrderSuccessScreen(order: order),
+    final items = List.of(cart.items);
+    final placeFuture = _orderRepository.placeOrder(
+      user: user,
+      items: items,
+      deliveryAddress: delivery.address,
+      mobileNumber: delivery.mobile,
+      city: delivery.city,
+      pincode: delivery.pincode,
+    );
+
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => OrderSuccessScreen(
+          placeOrderFuture: placeFuture,
+          onPlaced: cart.clear,
         ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
-    } finally {
-      if (mounted) setState(() => _buying = false);
-    }
+      ),
+    );
   }
 
   Future<void> _onPrimaryAction(bool onlineMode) async {

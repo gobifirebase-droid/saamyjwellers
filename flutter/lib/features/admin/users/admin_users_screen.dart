@@ -109,13 +109,17 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                     autofillHints: const [AutofillHints.newPassword],
                     decoration: InputDecoration(
                       labelText: 'New password (optional)',
-                      helperText: PasswordHasher.strengthMessage(),
+                      helperText: passCtrl.text.trim().isEmpty
+                          ? 'Leave blank to keep the current password'
+                          : PasswordHasher.strengthMessage(),
                       helperMaxLines: 2,
+                      errorMaxLines: 2,
                       suffixIcon: IconButton(
                         icon: Icon(obscure ? Icons.visibility_off : Icons.visibility),
                         onPressed: () => setLocal(() => obscure = !obscure),
                       ),
                     ),
+                    onChanged: (_) => setLocal(() {}),
                     validator: (v) {
                       final t = v?.trim() ?? '';
                       if (t.isEmpty) return null;
@@ -185,7 +189,10 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
         isAdmin: isAdmin,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('User "$username" updated')));
+      final passwordNote = password.isEmpty ? ' (password unchanged)' : ' (password reset)';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('User "$username" updated$passwordNote')),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

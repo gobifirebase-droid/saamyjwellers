@@ -92,6 +92,7 @@ class _SignupScreenState extends State<SignupScreen> {
               constraints: const BoxConstraints(maxWidth: 420),
               child: Form(
                 key: _formKey,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -125,6 +126,7 @@ class _SignupScreenState extends State<SignupScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Username',
                         prefixIcon: Icon(Icons.person_outline),
+                        errorMaxLines: 2,
                       ),
                       validator: (v) {
                         if (v == null || v.trim().isEmpty) {
@@ -146,6 +148,7 @@ class _SignupScreenState extends State<SignupScreen> {
                         labelText: 'Password',
                         helperText: strengthMsg,
                         helperMaxLines: 2,
+                        errorMaxLines: 2,
                         prefixIcon: const Icon(Icons.lock_outline),
                         suffixIcon: IconButton(
                           icon: Icon(
@@ -169,6 +172,7 @@ class _SignupScreenState extends State<SignupScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Contact number',
                         prefixIcon: Icon(Icons.phone_outlined),
+                        errorMaxLines: 2,
                       ),
                       validator: (v) {
                         if (v == null || v.trim().isEmpty) {

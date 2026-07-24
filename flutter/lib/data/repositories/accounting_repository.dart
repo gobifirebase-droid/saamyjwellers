@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:sammy_jewellers/core/firestore/firestore_paths.dart';
 import 'package:sammy_jewellers/data/models/accounting_models.dart';
-import 'package:sammy_jewellers/data/models/shop_settings.dart';
 import 'package:sammy_jewellers/data/repositories/shop_settings_repository.dart';
 import 'package:sammy_jewellers/data/services/email_service.dart';
 
@@ -196,9 +195,7 @@ class AccountingRepository {
     final historyDoc = _historyRef.doc(_historyDocId(dayKey, version));
 
     final settings = await _shopSettings.get();
-    final notifyEmail = settings.enquiryNotifyEmail.trim().isNotEmpty
-        ? settings.enquiryNotifyEmail.trim()
-        : ShopSettings.defaultEnquiryNotifyEmail;
+    final notifyEmail = settings.orderNotifyEmails.join(', ');
 
     await historyDoc.set({
       'businessDate': dayKey,

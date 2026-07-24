@@ -1,0 +1,154 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:sammy_jewellers/core/firestore/firestore_paths.dart';
+import 'package:sammy_jewellers/data/models/store_order_model.dart';
+import 'package:sammy_jewellers/data/repositories/shop_settings_repository.dart';
+import 'package:sammy_jewellers/data/services/email_service.dart';
+
+/// Result of creating a store order (saved immediately; email is background).
+class CreateStoreOrderResult {
+  const CreateStoreOrderResult({required this.order});
+
+  final StoreOrderModel order;
+}
+
+/// Firestore access for the `store_orders` collection — offline / in-store
+/// orders taken manually by counter staff (as opposed to [FirestorePaths.orders]
+/// which are online cart checkouts).
+class StoreOrderRepository {
+  StoreOrderRepository({
+    FirebaseFirestore? firestore,
+    EmailService? emailService,
+    ShopSettingsRepository? shopSettingsRepository,
+  })  : _db = firestore ?? FirebaseFirestore.instance,
+        _email = emailService ?? EmailService(shopSettingsRepository: shopSettingsRepository),
+        _shopSettings = shopSettingsRepository ?? ShopSettingsRepository(firestore: firestore);
+
+  final FirebaseFirestore _db;
+  final EmailService _email;
+  final ShopSettingsRepository _shopSettings;
+
+  CollectionReference<Map<String, dynamic>> get _orders =>
+      _db.collection(FirestorePaths.storeOrders);
+
+  Stream<List<StoreOrderModel>> watchAll({int limit = 300}) {
+    return _orders.limit(limit).snapshots().map((snap) {
+      final list = snap.docs.map((d) => StoreOrderModel.fromMap(d.id, d.data())).toList();
+      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    });
+  }
+
+  Stream<List<StoreOrderModel>> watchPendingEmail({int limit = 300}) {
+    return watchAll(limit: limit).map(
+      (list) => list.where((e) => !e.emailNotified).toList(growable: false),
+    );
+  }
+
+  /// Creates a new offline order and returns immediately. Shop email is sent
+  /// in the background; failures appear under Admin → Pending emails.
+  Future<CreateStoreOrderResult> createOrder({
+    required String customerName,
+    required String mobileNumber,
+    required List<StoreOrderItem> items,
+    double advanceReceived = 0,
+    String notes = '',
+    String createdBy = '',
+  }) async {
+    if (items.isEmpty) throw Exception('Add at least one item.');
+    final name = customerName.trim();
+    final mobile = mobileNumber.trim();
+    if (name.isEmpty) throw Exception('Customer name is required.');
+    if (mobile.isEmpty) throw Exception('Mobile number is required.');
+
+    final shop = await _shopSettings.get();
+    final notifyEmails = shop.orderNotifyEmails;
+    final notifyEmail = notifyEmails.join(', ');
+
+    final doc = _orders.doc();
+    final order = StoreOrderModel(
+      id: doc.id,
+      customerName: name,
+      mobileNumber: mobile,
+      items: items,
+      advanceReceived: advanceReceived,
+      status: StoreOrderStatus.pending,
+      notes: notes.trim(),
+      createdAt: DateTime.now(),
+      createdBy: createdBy,
+    );
+
+    await doc.set({
+      ...order.toMap(),
+      'emailNotified': false,
+      'shopNotifyEmail': notifyEmail,
+    });
+
+    unawaited(_deliverStoreOrderEmail(order, notifyEmails));
+
+    return CreateStoreOrderResult(order: order);
+  }
+
+  Future<void> _deliverStoreOrderEmail(
+    StoreOrderModel order,
+    List<String> notifyEmails,
+  ) async {
+    try {
+      await _email.sendStoreOrderPlacedEmail(order, notifyEmails: notifyEmails);
+      await _orders.doc(order.id).update({
+        'emailNotified': true,
+        'emailNotifiedAt': DateTime.now().toIso8601String(),
+        'emailError': FieldValue.delete(),
+        'shopNotifyEmail': notifyEmails.join(', '),
+      });
+    } catch (e) {
+      final err = e.toString().replaceFirst('Exception: ', '');
+      await _orders.doc(order.id).update({
+        'emailNotified': false,
+        'emailError': err,
+        'shopNotifyEmail': notifyEmails.join(', '),
+      });
+    }
+  }
+
+  Future<void> updateStatus(String id, String status) async {
+    await _orders.doc(id).update({
+      'status': status,
+      'statusUpdatedAt': DateTime.now().toIso8601String(),
+    });
+  }
+
+  Future<void> updateAdvance(String id, double advanceReceived, double balanceAmount) async {
+    await _orders.doc(id).update({
+      'advanceReceived': advanceReceived,
+      'balanceAmount': balanceAmount,
+    });
+  }
+
+  Future<void> deleteOrder(String id) async {
+    await _orders.doc(id).delete();
+  }
+
+  Future<void> resendEmail(StoreOrderModel order) async {
+    final shop = await _shopSettings.get();
+    final notifyEmails = shop.orderNotifyEmails;
+    try {
+      await _email.sendStoreOrderPlacedEmail(order, notifyEmails: notifyEmails);
+      await _orders.doc(order.id).update({
+        'emailNotified': true,
+        'emailNotifiedAt': DateTime.now().toIso8601String(),
+        'emailError': FieldValue.delete(),
+        'shopNotifyEmail': notifyEmails.join(', '),
+      });
+    } catch (e) {
+      final err = e.toString().replaceFirst('Exception: ', '');
+      await _orders.doc(order.id).update({
+        'emailNotified': false,
+        'emailError': err,
+        'shopNotifyEmail': notifyEmails.join(', '),
+      });
+      rethrow;
+    }
+  }
+}

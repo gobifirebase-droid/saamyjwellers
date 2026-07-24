@@ -6,6 +6,7 @@ import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/core/widgets/sammy_logo.dart';
 import 'package:sammy_jewellers/features/admin/accounting/admin_accounting_screen.dart';
 import 'package:sammy_jewellers/features/admin/banners/admin_banners_screen.dart';
+import 'package:sammy_jewellers/features/admin/emails/admin_pending_emails_screen.dart';
 import 'package:sammy_jewellers/features/admin/enquiries/admin_enquiries_screen.dart';
 import 'package:sammy_jewellers/features/admin/orders/admin_orders_screen.dart';
 import 'package:sammy_jewellers/features/admin/products/admin_products_screen.dart';
@@ -13,6 +14,7 @@ import 'package:sammy_jewellers/features/admin/rates/admin_rate_history_screen.d
 import 'package:sammy_jewellers/features/admin/rates/admin_rates_screen.dart';
 import 'package:sammy_jewellers/features/admin/settings/admin_catalog_display_screen.dart';
 import 'package:sammy_jewellers/features/admin/settings/admin_shop_settings_screen.dart';
+import 'package:sammy_jewellers/features/admin/store_orders/admin_store_orders_screen.dart';
 import 'package:sammy_jewellers/features/admin/users/admin_users_screen.dart';
 import 'package:sammy_jewellers/features/catalog/catalog_screen.dart';
 import 'package:sammy_jewellers/state/auth_controller.dart';
@@ -74,8 +76,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       ),
       _AdminAction(
         icon: Icons.storefront_outlined,
-        title: 'Online mode',
-        subtitle: 'Orders on / interest form',
+        title: 'Store control',
+        subtitle: 'Accept online orders / email config',
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const AdminShopSettingsScreen()),
         ),
@@ -89,11 +91,27 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         ),
       ),
       _AdminAction(
+        icon: Icons.point_of_sale_outlined,
+        title: 'Store orders',
+        subtitle: 'Offline counter orders',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminStoreOrdersScreen()),
+        ),
+      ),
+      _AdminAction(
         icon: Icons.contact_mail_outlined,
         title: 'Enquiries',
         subtitle: 'Offline product enquiries',
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const AdminEnquiriesScreen()),
+        ),
+      ),
+      _AdminAction(
+        icon: Icons.mark_email_unread_outlined,
+        title: 'Pending emails',
+        subtitle: 'Failed notify · retry',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminPendingEmailsScreen()),
         ),
       ),
       _AdminAction(

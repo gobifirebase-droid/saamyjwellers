@@ -36,13 +36,19 @@ Future<EnquiryDetails?> showEnquiryDetailsDialog({
   );
 }
 
-Future<void> showEnquirySubmittedDialog({required BuildContext context, required ShopSettings settings}) {
+Future<void> showEnquirySubmittedDialog({
+  required BuildContext context,
+  required ShopSettings settings,
+}) {
   return showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
       title: Text('Enquiry submitted', style: GoogleFonts.cinzel(fontWeight: FontWeight.w700)),
       content: Text(
-        'Your enquiry form is submitted.\nOur sales team will contact you shortly!\n\nTo get more details, contact the shop:\nEmail: ${settings.storeContactEmail}\nPhone: ${settings.storeContactPhone}',
+        'Your enquiry form is submitted.\nOur sales team will contact you shortly!\n\n'
+        'To get more details, contact the shop:\n'
+        'Email: ${settings.storeContactEmail}\n'
+        'Phone: ${settings.storeContactPhone}',
         style: const TextStyle(height: 1.45),
       ),
       actions: [
