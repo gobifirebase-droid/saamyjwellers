@@ -80,124 +80,161 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     var isAdmin = user.isAdmin;
     var obscure = true;
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text('Edit user', style: GoogleFonts.cinzel(fontWeight: FontWeight.w700)),
-          content: SingleChildScrollView(
-            child: Form(
-              key: formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: 'Name'),
-                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: userCtrl,
-                    decoration: const InputDecoration(labelText: 'Username'),
-                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: passCtrl,
-                    obscureText: obscure,
-                    autofillHints: const [AutofillHints.newPassword],
-                    decoration: InputDecoration(
-                      labelText: 'New password (optional)',
-                      helperText: passCtrl.text.trim().isEmpty
-                          ? 'Leave blank to keep the current password'
-                          : PasswordHasher.strengthMessage(),
-                      helperMaxLines: 2,
-                      errorMaxLines: 2,
-                      suffixIcon: IconButton(
-                        icon: Icon(obscure ? Icons.visibility_off : Icons.visibility),
-                        onPressed: () => setLocal(() => obscure = !obscure),
-                      ),
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: Text('Edit user', style: GoogleFonts.cinzel(fontWeight: FontWeight.w700)),
+            content: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(labelText: 'Name'),
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
                     ),
-                    onChanged: (_) => setLocal(() {}),
-                    validator: (v) {
-                      final t = v?.trim() ?? '';
-                      if (t.isEmpty) return null;
-                      if (!PasswordHasher.isStrongEnough(t)) {
-                        return PasswordHasher.strengthMessage();
-                      }
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: contactCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(labelText: 'Mobile number'),
-                    validator: (v) {
-                      if (v == null || v.trim().isEmpty) {
-                        return 'Enter mobile number';
-                      }
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Admin role'),
-                    value: isAdmin,
-                    onChanged: (v) => setLocal(() => isAdmin = v),
-                  ),
-                ],
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: userCtrl,
+                      decoration: const InputDecoration(labelText: 'Username'),
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: passCtrl,
+                      obscureText: obscure,
+                      autofillHints: const [AutofillHints.newPassword],
+                      decoration: InputDecoration(
+                        labelText: 'New password (optional)',
+                        helperText: passCtrl.text.trim().isEmpty
+                            ? 'Leave blank to keep the current password'
+                            : PasswordHasher.strengthMessage(),
+                        helperMaxLines: 2,
+                        errorMaxLines: 2,
+                        suffixIcon: IconButton(
+                          icon: Icon(obscure ? Icons.visibility_off : Icons.visibility),
+                          onPressed: () => setLocal(() => obscure = !obscure),
+                        ),
+                      ),
+                      onChanged: (_) => setLocal(() {}),
+                      validator: (v) {
+                        final t = v?.trim() ?? '';
+                        if (t.isEmpty) return null;
+                        if (!PasswordHasher.isStrongEnough(t)) {
+                          return PasswordHasher.strengthMessage();
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: contactCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(labelText: 'Mobile number'),
+                      validator: (v) {
+                        if (v == null || v.trim().isEmpty) {
+                          return 'Enter mobile number';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Admin role'),
+                      value: isAdmin,
+                      onChanged: (v) => setLocal(() => isAdmin = v),
+                    ),
+                  ],
+                ),
               ),
             ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: () {
+                  if (formKey.currentState?.validate() ?? false) {
+                    Navigator.pop(ctx, true);
+                  }
+                },
+                child: const Text('Save'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                if (formKey.currentState?.validate() ?? false) {
-                  Navigator.pop(ctx, true);
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
         ),
-      ),
-    );
+      );
 
-    final name = nameCtrl.text.trim();
-    final username = userCtrl.text.trim();
-    final password = passCtrl.text.trim();
-    final contact = contactCtrl.text.trim();
-    nameCtrl.dispose();
-    userCtrl.dispose();
-    passCtrl.dispose();
-    contactCtrl.dispose();
+      final name = nameCtrl.text.trim();
+      final username = userCtrl.text.trim();
+      final password = passCtrl.text.trim();
+      final contact = contactCtrl.text.trim();
 
-    if (ok != true) return;
-    try {
-      await _service.updateUser(
-        userId: user.id,
-        currentUsername: user.username,
-        name: name,
-        username: username,
-        password: password,
-        contact: contact,
-        dob: user.dob,
-        isAdmin: isAdmin,
-      );
+      if (ok != true) return;
       if (!mounted) return;
-      final passwordNote = password.isEmpty ? ' (password unchanged)' : ' (password reset)';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('User "$username" updated$passwordNote')),
+
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const Center(
+          child: Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(),
+            ),
+          ),
+        ),
       );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
+
+      try {
+        await _service.updateUser(
+          userId: user.id,
+          currentUsername: user.username,
+          name: name,
+          username: username,
+          password: password,
+          contact: contact,
+          dob: user.dob,
+          isAdmin: isAdmin,
+        );
+        if (!mounted) return;
+        Navigator.of(context).pop(); // loading
+
+        final notes = <String>[];
+        if (name != user.name.trim()) notes.add('name updated');
+        if (username.toLowerCase() != user.username.trim().toLowerCase()) {
+          notes.add('username updated');
+        }
+        if (contact != user.contact.trim()) notes.add('mobile updated');
+        if (isAdmin != user.isAdmin) {
+          notes.add(isAdmin ? 'admin enabled' : 'admin disabled');
+        }
+        notes.add(password.isEmpty ? 'password not changed' : 'password changed');
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('User "$username" saved — ${notes.join(', ')}'),
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        Navigator.of(context).pop(); // loading
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } finally {
+      // Dispose after the dialog route has finished animating out.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        nameCtrl.dispose();
+        userCtrl.dispose();
+        passCtrl.dispose();
+        contactCtrl.dispose();
+      });
     }
   }
 
@@ -209,96 +246,132 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     final formKey = GlobalKey<FormState>();
     var isAdmin = false;
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text('Add user', style: GoogleFonts.cinzel(fontWeight: FontWeight.w700)),
-          content: SingleChildScrollView(
-            child: Form(
-              key: formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: 'Name'),
-                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: userCtrl,
-                    decoration: const InputDecoration(labelText: 'Username'),
-                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: passCtrl,
-                    obscureText: true,
-                    autofillHints: const [AutofillHints.newPassword],
-                    decoration: InputDecoration(
-                      labelText: 'Password',
-                      helperText: PasswordHasher.strengthMessage(),
-                      helperMaxLines: 2,
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: Text('Add user', style: GoogleFonts.cinzel(fontWeight: FontWeight.w700)),
+            content: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(labelText: 'Name'),
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
                     ),
-                    validator: (v) {
-                      if (v == null || !PasswordHasher.isStrongEnough(v)) {
-                        return PasswordHasher.strengthMessage();
-                      }
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: contactCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(labelText: 'Contact'),
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Admin role'),
-                    value: isAdmin,
-                    onChanged: (v) => setLocal(() => isAdmin = v),
-                  ),
-                ],
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: userCtrl,
+                      decoration: const InputDecoration(labelText: 'Username'),
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: passCtrl,
+                      obscureText: true,
+                      autofillHints: const [AutofillHints.newPassword],
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        helperText: PasswordHasher.strengthMessage(),
+                        helperMaxLines: 2,
+                      ),
+                      validator: (v) {
+                        if (v == null || !PasswordHasher.isStrongEnough(v)) {
+                          return PasswordHasher.strengthMessage();
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: contactCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(labelText: 'Contact'),
+                      validator: (v) {
+                        if (v == null || v.trim().isEmpty) {
+                          return 'Enter mobile number';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Admin role'),
+                      value: isAdmin,
+                      onChanged: (v) => setLocal(() => isAdmin = v),
+                    ),
+                  ],
+                ),
               ),
             ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: () {
+                  if (formKey.currentState?.validate() ?? false) {
+                    Navigator.pop(ctx, true);
+                  }
+                },
+                child: const Text('Add'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                if (formKey.currentState?.validate() ?? false) {
-                  Navigator.pop(ctx, true);
-                }
-              },
-              child: const Text('Add'),
-            ),
-          ],
         ),
-      ),
-    );
-
-    final name = nameCtrl.text.trim();
-    final username = userCtrl.text.trim();
-    final password = passCtrl.text.trim();
-    final contact = contactCtrl.text.trim();
-    nameCtrl.dispose();
-    userCtrl.dispose();
-    passCtrl.dispose();
-    contactCtrl.dispose();
-
-    if (ok != true) return;
-    try {
-      await _service.createUserAsAdmin(name: name, username: username, password: password, contact: contact, isAdmin: isAdmin);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('User "$username" added')));
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
       );
+
+      final name = nameCtrl.text.trim();
+      final username = userCtrl.text.trim();
+      final password = passCtrl.text.trim();
+      final contact = contactCtrl.text.trim();
+
+      if (ok != true) return;
+      if (!mounted) return;
+
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const Center(
+          child: Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(),
+            ),
+          ),
+        ),
+      );
+
+      try {
+        await _service.createUserAsAdmin(
+          name: name,
+          username: username,
+          password: password,
+          contact: contact,
+          isAdmin: isAdmin,
+        );
+        if (!mounted) return;
+        Navigator.of(context).pop(); // loading
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('User "$username" added')),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        Navigator.of(context).pop(); // loading
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } finally {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        nameCtrl.dispose();
+        userCtrl.dispose();
+        passCtrl.dispose();
+        contactCtrl.dispose();
+      });
     }
   }
 

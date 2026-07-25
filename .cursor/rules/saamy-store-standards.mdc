@@ -1,0 +1,42 @@
+---
+description: Saamy Jewellers — data safety, responsive UI, store standards, long-lived prod code
+alwaysApply: true
+---
+
+# Saamy Jewellers — project standards
+
+## 1. No real customer data (open Firebase)
+
+Firestore/Storage rules may still be open during development.
+
+- Never store or seed **real** customer PII (names, phones, addresses, orders, IDs, payment details, real customer photos).
+- Use **fake/test data only** until Firebase Auth + locked Firestore/Storage rules are deployed.
+- If a task needs real-looking data, invent synthetic records. Warn before any flow that would collect live customer data.
+- Do not publish APKs/IPAs or share builds widely while rules remain `allow read, write: if true`.
+
+## 2. Responsive on all device sizes
+
+- Layouts must work on small phones, large phones, tablets, and landscape without overflow/clipping.
+- Prefer `AppResponsive` (`flutter/lib/utils/responsive.dart`), `LayoutBuilder`, `FittedBox`, `Flexible`/`Expanded`, and `SafeArea`.
+- Avoid fixed widths that break under ~360dp; scroll when content exceeds viewport.
+- After UI changes, mentally check narrow phone + tablet; fix overflows instead of hardcoding one phone size.
+
+## 3. iOS / Google Play readiness
+
+Follow practices that keep Play Store / App Store submission straightforward:
+
+- No plaintext secrets or passwords; keep hashing/session security patterns already in the app.
+- Respect platform configs: Android backup/cleartext, iOS usage strings, HTTPS-only external calls.
+- Prefer secure defaults when adding features (permissions only when needed, autofill hints, no debug signing for “release” advice).
+- Do not weaken Firestore/Storage rules for convenience; when locking for prod, follow `SECURITY.md`.
+- Store checklist (Auth, release keystore, Privacy Policy) can wait until features are done — but never ship open rules with real users.
+
+## 4. Long-lived production code
+
+Optimize for **years in production** with minimal forced updates:
+
+- Prefer stable, boring patterns over trendy one-off hacks.
+- Avoid hardcoding values that shops change often (rates, banners, copy, hours) — use Firestore/admin settings when the app already supports it.
+- Don’t introduce breaking schema/API changes without migration or backward-compatible reads.
+- Minimize churn: don’t refactor unrelated code; don’t add dependencies unless needed; keep changes focused.
+- Design so content/config updates happen via admin/Firebase, not a new app release.

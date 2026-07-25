@@ -51,7 +51,14 @@ If `admin` / `admin123` was ever used, change it immediately in Admin → Users 
 
 ### 5. Email (EmailJS)
 
-Shop notifications use **EmailJS** (configured in Admin → Store control). Prefer restricting the public key / enabling non-browser API carefully. For higher security later, move sending to Cloud Functions.
+Shop notifications use **EmailJS** (configured in Admin → Store control):
+
+- Template parameters: `{{email}}`, `{{subject}}`, `{{content}}`.
+- Multi-email notify lists are supported (comma / semicolon / newline).
+- Optional **private key** (`accessToken`) is required when EmailJS “Use Private Key” is ON.
+- The app sends with `Origin: http://localhost` for mobile clients.
+- Prefer restricting the public key / account security settings carefully. For higher security later, move sending to Cloud Functions.
+- Order/enquiry data is always saved in Firestore first; failed sends appear under Admin → Pending emails.
 
 ## How passwords are stored now
 

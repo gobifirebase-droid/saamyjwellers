@@ -1,19 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
+import 'package:sammy_jewellers/data/models/soft_delete.dart';
 import 'package:sammy_jewellers/features/catalog/catalog_filters.dart';
 
-/// Opens the weight / audience / banner-type filter sheet used by the
-/// catalog's "Filter" button.
+/// Opens the weight / audience / banner-type / product-ID filter sheet used by
+/// the catalog's "Filter" button.
 Future<void> showCatalogFiltersSheet({
   required BuildContext context,
   required String? initialWeightPreset,
   required String? initialBannerType,
   required String? initialAudience,
+  required String initialProductIdDigits,
   required ValueChanged<String?> onWeightPresetChanged,
   required ValueChanged<String?> onBannerTypeChanged,
   required ValueChanged<String?> onAudienceChanged,
+  required ValueChanged<String> onProductIdDigitsChanged,
   required VoidCallback onReset,
 }) {
   return showModalBottomSheet<void>(
@@ -25,9 +29,11 @@ Future<void> showCatalogFiltersSheet({
         initialWeightPreset: initialWeightPreset,
         initialBannerType: initialBannerType,
         initialAudience: initialAudience,
+        initialProductIdDigits: initialProductIdDigits,
         onWeightPresetChanged: onWeightPresetChanged,
         onBannerTypeChanged: onBannerTypeChanged,
         onAudienceChanged: onAudienceChanged,
+        onProductIdDigitsChanged: onProductIdDigitsChanged,
         onReset: onReset,
       );
     },
@@ -39,18 +45,22 @@ class _CatalogFiltersSheet extends StatefulWidget {
     required this.initialWeightPreset,
     required this.initialBannerType,
     required this.initialAudience,
+    required this.initialProductIdDigits,
     required this.onWeightPresetChanged,
     required this.onBannerTypeChanged,
     required this.onAudienceChanged,
+    required this.onProductIdDigitsChanged,
     required this.onReset,
   });
 
   final String? initialWeightPreset;
   final String? initialBannerType;
   final String? initialAudience;
+  final String initialProductIdDigits;
   final ValueChanged<String?> onWeightPresetChanged;
   final ValueChanged<String?> onBannerTypeChanged;
   final ValueChanged<String?> onAudienceChanged;
+  final ValueChanged<String> onProductIdDigitsChanged;
   final VoidCallback onReset;
 
   @override
@@ -61,6 +71,7 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
   late String? _weightPreset;
   late String? _bannerType;
   late String? _audience;
+  late final TextEditingController _productIdCtrl;
 
   @override
   void initState() {
@@ -68,6 +79,13 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
     _weightPreset = widget.initialWeightPreset;
     _bannerType = widget.initialBannerType;
     _audience = widget.initialAudience;
+    _productIdCtrl = TextEditingController(text: widget.initialProductIdDigits);
+  }
+
+  @override
+  void dispose() {
+    _productIdCtrl.dispose();
+    super.dispose();
   }
 
   void _reset() {
@@ -75,7 +93,9 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
       _weightPreset = null;
       _bannerType = null;
       _audience = null;
+      _productIdCtrl.clear();
     });
+    widget.onProductIdDigitsChanged('');
     widget.onReset();
   }
 
@@ -107,6 +127,7 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    final previewCode = SoftDelete.productCodeFromDigits(_productIdCtrl.text);
     return Padding(
       padding: EdgeInsets.only(bottom: bottom),
       child: Container(
@@ -152,6 +173,44 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
                   ],
                 ),
                 const SizedBox(height: 4),
+                const Text(
+                  'Product ID',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _productIdCtrl,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(6),
+                  ],
+                  decoration: InputDecoration(
+                    labelText: 'Enter digits only',
+                    hintText: 'e.g. 123',
+                    prefixText: 'SJ-',
+                    helperText: previewCode.isEmpty
+                        ? 'Searches as SJ-000123 style codes'
+                        : 'Searching: $previewCode',
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                    suffixIcon: _productIdCtrl.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear',
+                            onPressed: () {
+                              setState(() => _productIdCtrl.clear());
+                              widget.onProductIdDigitsChanged('');
+                            },
+                            icon: const Icon(Icons.clear, size: 18),
+                          ),
+                  ),
+                  onChanged: (v) {
+                    setState(() {});
+                    widget.onProductIdDigitsChanged(v);
+                  },
+                ),
+                const SizedBox(height: 14),
                 const Text(
                   'Weight',
                   style: TextStyle(fontWeight: FontWeight.w600),

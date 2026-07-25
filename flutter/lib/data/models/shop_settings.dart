@@ -6,26 +6,28 @@ class ShopSettings {
     this.orderNotifyEmail = defaultOrderNotifyEmail,
     this.storeContactEmail = defaultStoreContactEmail,
     this.storeContactPhone = defaultStoreContactPhone,
-    this.emailJsServiceId = '',
-    this.emailJsTemplateId = '',
-    this.emailJsPublicKey = '',
+    this.emailJsServiceId = defaultEmailJsServiceId,
+    this.emailJsTemplateId = defaultEmailJsTemplateId,
+    this.emailJsPublicKey = defaultEmailJsPublicKey,
+    this.emailJsPrivateKey = '',
   });
 
   static const defaultEnquiryNotifyEmail = 'gobifirebase@gmail.com';
   static const defaultOrderNotifyEmail = 'gobifirebase@gmail.com';
   static const defaultStoreContactEmail = 'gobifirebase@gmail.com';
   static const defaultStoreContactPhone = '0452 2415267';
+  static const defaultEmailJsServiceId = 'service_hcj8ps8';
+  static const defaultEmailJsTemplateId = 'template_0edkta5';
+  static const defaultEmailJsPublicKey = '31O44TQV9QLm_WKAl';
 
   /// When true, customers can place orders directly.
   /// When false, they submit an enquiry for sales follow-up instead.
   final bool onlineMode;
 
-  /// Inbox(es) that receive product-enquiry emails.
-  /// May be a single address or several separated by comma / semicolon / newline.
+  /// Inbox(es) for product-enquiry emails (comma / semicolon / newline separated).
   final String enquiryNotifyEmail;
 
-  /// Inbox(es) that receive online + in-store order emails.
-  /// May be a single address or several separated by comma / semicolon / newline.
+  /// Inbox(es) for online + store order (+ day close) emails.
   final String orderNotifyEmail;
 
   /// Public store contact email shown to customers.
@@ -34,14 +36,12 @@ class ShopSettings {
   /// Public store phone shown to customers.
   final String storeContactPhone;
 
-  /// EmailJS service id (e.g. service_xxxxx).
   final String emailJsServiceId;
-
-  /// EmailJS template id (e.g. template_xxxxx).
   final String emailJsTemplateId;
-
-  /// EmailJS public key.
   final String emailJsPublicKey;
+
+  /// Optional; required when EmailJS “Use Private Key” is ON (`accessToken`).
+  final String emailJsPrivateKey;
 
   factory ShopSettings.defaults() => const ShopSettings();
 
@@ -50,7 +50,6 @@ class ShopSettings {
       emailJsTemplateId.trim().isNotEmpty &&
       emailJsPublicKey.trim().isNotEmpty;
 
-  /// Splits a stored notify string into distinct email addresses.
   static List<String> parseEmailList(String? raw) {
     if (raw == null || raw.trim().isEmpty) return const [];
     final parts = raw
@@ -67,7 +66,6 @@ class ShopSettings {
     return out;
   }
 
-  /// True when [value] looks like a usable email (has `@` and a domain bit).
   static bool isValidEmail(String value) {
     final v = value.trim();
     if (v.isEmpty || !v.contains('@')) return false;
@@ -76,7 +74,6 @@ class ShopSettings {
     return v.substring(at + 1).contains('.');
   }
 
-  /// Validates a multi-email field; returns an error message or null if OK.
   static String? validateEmailListField(String raw, {required String label}) {
     final list = parseEmailList(raw);
     if (list.isEmpty) return 'Enter at least one $label email';
@@ -91,7 +88,6 @@ class ShopSettings {
     return list.isEmpty ? parseEmailList(defaultEnquiryNotifyEmail) : list;
   }
 
-  /// Order notify list; falls back to enquiry list, then default, for older docs.
   List<String> get orderNotifyEmails {
     final list = parseEmailList(orderNotifyEmail);
     if (list.isNotEmpty) return list;
@@ -100,13 +96,14 @@ class ShopSettings {
     return parseEmailList(defaultOrderNotifyEmail);
   }
 
+  static String normalizeEmailList(String raw) => parseEmailList(raw).join(', ');
+
   factory ShopSettings.fromMap(Map<String, dynamic>? map) {
     if (map == null) return ShopSettings.defaults();
     final enquiry = _orDefault(
       map['enquiryNotifyEmail'] as String?,
       defaultEnquiryNotifyEmail,
     );
-    // Older docs only had enquiryNotifyEmail for both enquiry + order.
     final orderRaw = (map['orderNotifyEmail'] as String?)?.trim() ?? '';
     final order = orderRaw.isEmpty ? enquiry : orderRaw;
     return ShopSettings(
@@ -121,9 +118,19 @@ class ShopSettings {
         map['storeContactPhone'] as String?,
         defaultStoreContactPhone,
       ),
-      emailJsServiceId: (map['emailJsServiceId'] as String?)?.trim() ?? '',
-      emailJsTemplateId: (map['emailJsTemplateId'] as String?)?.trim() ?? '',
-      emailJsPublicKey: (map['emailJsPublicKey'] as String?)?.trim() ?? '',
+      emailJsServiceId: _orDefault(
+        map['emailJsServiceId'] as String?,
+        defaultEmailJsServiceId,
+      ),
+      emailJsTemplateId: _orDefault(
+        map['emailJsTemplateId'] as String?,
+        defaultEmailJsTemplateId,
+      ),
+      emailJsPublicKey: _orDefault(
+        map['emailJsPublicKey'] as String?,
+        defaultEmailJsPublicKey,
+      ),
+      emailJsPrivateKey: (map['emailJsPrivateKey'] as String?)?.trim() ?? '',
     );
   }
 
@@ -131,9 +138,6 @@ class ShopSettings {
     final v = value?.trim() ?? '';
     return v.isEmpty ? fallback : v;
   }
-
-  /// Normalizes a multi-email field to a comma-separated string.
-  static String normalizeEmailList(String raw) => parseEmailList(raw).join(', ');
 
   Map<String, dynamic> toMap() => {
         'onlineMode': onlineMode,
@@ -144,6 +148,7 @@ class ShopSettings {
         'emailJsServiceId': emailJsServiceId.trim(),
         'emailJsTemplateId': emailJsTemplateId.trim(),
         'emailJsPublicKey': emailJsPublicKey.trim(),
+        'emailJsPrivateKey': emailJsPrivateKey.trim(),
         'updatedAt': DateTime.now().toIso8601String(),
       };
 
@@ -156,6 +161,7 @@ class ShopSettings {
     String? emailJsServiceId,
     String? emailJsTemplateId,
     String? emailJsPublicKey,
+    String? emailJsPrivateKey,
   }) =>
       ShopSettings(
         onlineMode: onlineMode ?? this.onlineMode,
@@ -166,5 +172,6 @@ class ShopSettings {
         emailJsServiceId: emailJsServiceId ?? this.emailJsServiceId,
         emailJsTemplateId: emailJsTemplateId ?? this.emailJsTemplateId,
         emailJsPublicKey: emailJsPublicKey ?? this.emailJsPublicKey,
+        emailJsPrivateKey: emailJsPrivateKey ?? this.emailJsPrivateKey,
       );
 }

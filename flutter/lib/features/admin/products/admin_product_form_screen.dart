@@ -469,6 +469,9 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete product?'),
+        content: const Text(
+          'Move this product to deleted? It leaves the catalog but can be cleared later.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),

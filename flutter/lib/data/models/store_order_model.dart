@@ -1,3 +1,6 @@
+import 'package:sammy_jewellers/data/models/pending_email_draft.dart';
+import 'package:sammy_jewellers/data/models/soft_delete.dart';
+
 /// Status values for an offline/in-store order (`store_orders` collection).
 class StoreOrderStatus {
   const StoreOrderStatus._();
@@ -120,6 +123,9 @@ class StoreOrderModel {
   final String createdBy;
   final bool emailNotified;
   final String emailError;
+  final PendingEmailDraft pendingEmail;
+  /// Soft-delete timestamp; null = live.
+  final DateTime? deletedAt;
 
   const StoreOrderModel({
     required this.id,
@@ -133,7 +139,11 @@ class StoreOrderModel {
     this.createdBy = '',
     this.emailNotified = false,
     this.emailError = '',
+    this.pendingEmail = const PendingEmailDraft(subject: '', content: '', recipients: []),
+    this.deletedAt,
   });
+
+  bool get isDeleted => SoftDelete.isDeleted(deletedAt);
 
   double get totalWeightGrams => items.fold(0.0, (sum, i) => sum + i.weightGrams);
   double get totalAmount => items.fold(0.0, (sum, i) => sum + i.lineTotal);
@@ -150,6 +160,11 @@ class StoreOrderModel {
     double? advanceReceived,
     String? status,
     String? notes,
+    bool? emailNotified,
+    String? emailError,
+    PendingEmailDraft? pendingEmail,
+    DateTime? deletedAt,
+    bool clearDeletedAt = false,
   }) {
     return StoreOrderModel(
       id: id,
@@ -161,8 +176,10 @@ class StoreOrderModel {
       notes: notes ?? this.notes,
       createdAt: createdAt,
       createdBy: createdBy,
-      emailNotified: emailNotified,
-      emailError: emailError,
+      emailNotified: emailNotified ?? this.emailNotified,
+      emailError: emailError ?? this.emailError,
+      pendingEmail: pendingEmail ?? this.pendingEmail,
+      deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
     );
   }
 
@@ -191,6 +208,12 @@ class StoreOrderModel {
       createdBy: map['createdBy'] as String? ?? '',
       emailNotified: map['emailNotified'] as bool? ?? false,
       emailError: map['emailError'] as String? ?? '',
+      pendingEmail: PendingEmailDraft.fromMap(
+        map['pendingEmail'] is Map
+            ? Map<String, dynamic>.from(map['pendingEmail'] as Map)
+            : null,
+      ),
+      deletedAt: SoftDelete.parseDeletedAt(map['deletedAt']),
     );
   }
 
@@ -206,5 +229,6 @@ class StoreOrderModel {
         'notes': notes,
         'createdAt': createdAt.toIso8601String(),
         'createdBy': createdBy,
+        if (deletedAt != null) 'deletedAt': deletedAt!.toIso8601String(),
       };
 }

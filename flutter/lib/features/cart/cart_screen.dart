@@ -70,6 +70,7 @@ class _CartScreenState extends State<CartScreen> {
       );
       cart.clear();
       if (!mounted) return;
+      // Shop email is sent in the background by the repository.
       await _showInterestThanks();
       if (!mounted) return;
       Navigator.of(context).pop();

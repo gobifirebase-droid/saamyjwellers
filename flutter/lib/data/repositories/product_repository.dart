@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:sammy_jewellers/core/firestore/firestore_paths.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
+import 'package:sammy_jewellers/data/models/soft_delete.dart';
 
 /// Catalog taxonomy shared by the customer catalog and the admin product
 /// forms/filters.
@@ -79,11 +80,16 @@ class ProductRepository {
 
   static String formatProductCode(int n) => 'SJ-${n.toString().padLeft(6, '0')}';
 
-  /// Live catalog stream. Firestore's SDK keeps this resilient on flaky
-  /// networks via its own offline cache + automatic reconnect, so no manual
-  /// polling or REST fallback is needed here.
-  Stream<List<ProductModel>> watchProducts() {
-    return _products.snapshots().map(_parseDocs);
+  /// Live catalog stream. Soft-deleted products are always excluded so the
+  /// shop home never shows trash.
+  Stream<List<ProductModel>> watchProducts({bool includeDeleted = false}) {
+    return _products.snapshots().map((snap) {
+      final list = _parseDocs(snap);
+      if (includeDeleted) {
+        return list.where((p) => p.isDeleted).toList(growable: false);
+      }
+      return list.where((p) => !p.isDeleted).toList(growable: false);
+    });
   }
 
   List<ProductModel> _parseDocs(QuerySnapshot<Map<String, dynamic>> snap) {
@@ -98,9 +104,13 @@ class ProductRepository {
     return list;
   }
 
-  Future<List<ProductModel>> fetchAllProducts() async {
+  Future<List<ProductModel>> fetchAllProducts({bool includeDeleted = false}) async {
     final snap = await _products.get();
-    return _parseDocs(snap);
+    final list = _parseDocs(snap);
+    if (includeDeleted) {
+      return list.where((p) => p.isDeleted).toList(growable: false);
+    }
+    return list.where((p) => !p.isDeleted).toList(growable: false);
   }
 
   /// Preview of the next product code (does not consume a number).
@@ -161,8 +171,40 @@ class ProductRepository {
     });
   }
 
-  Future<void> deleteProduct(String id) async {
+  /// Soft-delete — removes from catalog; keep record for admin trash view.
+  Future<void> deleteProduct(String id, {String deletedBy = ''}) async {
+    await _products.doc(id).update({
+      ...SoftDelete.markFields(deletedBy: deletedBy),
+      // Drop heavy full preview from trash to save storage.
+      'fullImageUrl': '',
+    });
+  }
+
+  Future<void> permanentlyDeleteProduct(String id) async {
     await _products.doc(id).delete();
+  }
+
+  Future<void> restoreProduct(String id) async {
+    await _products.doc(id).update(SoftDelete.restoreFields());
+  }
+
+  Future<int> clearDeletedProducts() async {
+    var deleted = 0;
+    while (true) {
+      final snap = await _products.limit(400).get();
+      final doomed = snap.docs.where((d) {
+        return SoftDelete.parseDeletedAt(d.data()['deletedAt']) != null;
+      }).toList();
+      if (doomed.isEmpty) break;
+      final batch = _db.batch();
+      for (final doc in doomed) {
+        batch.delete(doc.reference);
+        deleted++;
+      }
+      await batch.commit();
+      if (snap.docs.length < 400) break;
+    }
+    return deleted;
   }
 
   /// Recalculates every product's stored price from a live rate set.
@@ -185,6 +227,7 @@ class ProductRepository {
 
     for (final doc in snap.docs) {
       final product = ProductModel.fromMap(doc.id, doc.data());
+      if (product.isDeleted) continue;
       final next = product.withRecalculatedPrice(rates);
       batch ??= _db.batch();
       batch!.update(doc.reference, {'price': next.price});
@@ -197,6 +240,7 @@ class ProductRepository {
   }
 
   bool matchesBulkFilter(Map<String, dynamic> data, {String? category, String? bannerType}) {
+    if (SoftDelete.parseDeletedAt(data['deletedAt']) != null) return false;
     if (category != null && category.isNotEmpty && category != 'All') {
       if (!ProductCatalog.categoriesMatch(data['category'] as String? ?? '', category)) {
         return false;
@@ -223,10 +267,15 @@ class ProductRepository {
         .where((doc) => matchesBulkFilter(doc.data(), category: category, bannerType: bannerType))
         .map((doc) => doc.reference)
         .toList();
-    await _commitInBatches(refs, (batch, ref) => batch.delete(ref));
+    final mark = {
+      ...SoftDelete.markFields(),
+      'fullImageUrl': '',
+    };
+    await _commitInBatches(refs, (batch, ref) => batch.update(ref, mark));
     return refs.length;
   }
 
+  /// Hard-deletes every product (including trash) and resets the ID counter.
   Future<void> clearAllProducts() async {
     while (true) {
       final snap = await _products.limit(400).get();

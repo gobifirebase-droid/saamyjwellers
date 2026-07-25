@@ -111,12 +111,14 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
       if (!mounted) return;
       if (result.emailSent) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Day closed — report emailed to gobifirebase@gmail.com')),
+          const SnackBar(content: Text('Day closed — report emailed to shop')),
         );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Day closed — saved to history. Email failed: ${result.emailError ?? 'unknown error'}'),
+            content: Text(
+              'Day closed — saved to history. Email failed: ${result.emailError ?? 'unknown error'}',
+            ),
           ),
         );
       }
@@ -187,160 +189,217 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
           final dayLabel = _dateFmt.format(AccountingModels.parseDayKey(day.businessDate));
           final isToday = day.businessDate == today;
 
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!isToday)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.orange.shade50,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.orange.shade200),
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final shortHeight = constraints.maxHeight < 420;
+              final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+              final compactChrome = shortHeight || landscape;
+
+              final header = Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!isToday)
+                    Container(
+                      margin: EdgeInsets.only(bottom: compactChrome ? 4 : 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.shade50,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.orange.shade200),
+                      ),
+                      child: Text(
+                        'Session: $dayLabel — close before starting today.',
+                        style: TextStyle(fontSize: 11, color: Colors.orange.shade900),
+                      ),
                     ),
-                    child: Text(
-                      'Session: $dayLabel — close before starting today.',
-                      style: TextStyle(fontSize: 11, color: Colors.orange.shade900),
+                  _AccountingDateTimeHeader(compact: compactChrome),
+                  SizedBox(height: compactChrome ? 4 : 8),
+                  _SummaryCard(
+                    currency: _currency,
+                    opening: day.openingBalance,
+                    totalSales: day.totalSales,
+                    totalExpenses: day.totalExpenses,
+                    expectedClosing: day.expectedClosing,
+                    compact: true,
+                  ),
+                  SizedBox(height: compactChrome ? 4 : 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextField(
+                          controller: _openingCtrl,
+                          keyboardType: TextInputType.number,
+                          style: const TextStyle(fontSize: 13),
+                          decoration: InputDecoration(
+                            labelText: 'Opening ₹',
+                            labelStyle: const TextStyle(fontSize: 12),
+                            hintText: day.openingBalance > 0
+                                ? _currency.format(day.openingBalance)
+                                : '0',
+                            isDense: true,
+                            filled: true,
+                            fillColor: Colors.white,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: _saveOpening,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.deepGold,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          minimumSize: const Size(0, 36),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('Save', style: TextStyle(fontSize: 13)),
+                      ),
+                      if (day.openingBalance > 0) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            'Saved: ${_currency.format(day.openingBalance)}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppColors.deepGold,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  SizedBox(height: compactChrome ? 6 : 10),
+                  Material(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    child: TabBar(
+                      controller: _tabController,
+                      labelColor: AppColors.deepGold,
+                      unselectedLabelColor: Colors.black54,
+                      indicatorColor: AppColors.deepGold,
+                      indicatorWeight: 3,
+                      labelStyle: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
+                      tabs: [
+                        Tab(text: 'Sales (${day.sales.length})'),
+                        Tab(text: 'Expenses (${day.expenses.length})'),
+                      ],
                     ),
                   ),
-                const _AccountingDateTimeHeader(),
-                const SizedBox(height: 8),
-                _SummaryCard(
-                  currency: _currency,
-                  opening: day.openingBalance,
-                  totalSales: day.totalSales,
-                  totalExpenses: day.totalExpenses,
-                  expectedClosing: day.expectedClosing,
-                  compact: true,
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                ],
+              );
+
+              return Padding(
+                padding: EdgeInsets.fromLTRB(12, compactChrome ? 4 : 8, 12, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (compactChrome)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: constraints.maxHeight * 0.48,
+                        ),
+                        child: SingleChildScrollView(child: header),
+                      )
+                    else
+                      header,
+                    SizedBox(height: compactChrome ? 4 : 6),
                     Expanded(
-                      flex: 3,
-                      child: TextField(
-                        controller: _openingCtrl,
-                        keyboardType: TextInputType.number,
-                        style: const TextStyle(fontSize: 13),
-                        decoration: InputDecoration(
-                          labelText: 'Opening ₹',
-                          labelStyle: const TextStyle(fontSize: 12),
-                          hintText: day.openingBalance > 0 ? _currency.format(day.openingBalance) : '0',
-                          isDense: true,
-                          filled: true,
-                          fillColor: Colors.white,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
+                      child: TabBarView(
+                        controller: _tabController,
+                        children: [
+                          _SalesTab(
+                            sales: day.sales,
+                            currency: _currency,
+                            onAdd: _addSale,
+                            onEdit: _editSale,
+                            onDelete: (id) => _repo.deleteSale(id),
+                          ),
+                          _ExpensesTab(
+                            expenses: day.expenses,
+                            currency: _currency,
+                            onAdd: _addExpense,
+                            onDelete: (id) => _repo.deleteExpense(id),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: _saveOpening,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.deepGold,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        minimumSize: const Size(0, 36),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: const Text('Save', style: TextStyle(fontSize: 13)),
-                    ),
-                    if (day.openingBalance > 0) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        flex: 2,
-                        child: Text(
-                          'Saved: ${_currency.format(day.openingBalance)}',
-                          style: const TextStyle(fontSize: 11, color: AppColors.deepGold, fontWeight: FontWeight.w600),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
                   ],
                 ),
-                const SizedBox(height: 10),
-                Material(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(10),
-                  child: TabBar(
-                    controller: _tabController,
-                    labelColor: AppColors.deepGold,
-                    unselectedLabelColor: Colors.black54,
-                    indicatorColor: AppColors.deepGold,
-                    indicatorWeight: 3,
-                    labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                    tabs: [
-                      Tab(text: 'Sales (${day.sales.length})'),
-                      Tab(text: 'Expenses (${day.expenses.length})'),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Expanded(
-                  child: TabBarView(
-                    controller: _tabController,
-                    children: [
-                      _SalesTab(
-                        sales: day.sales,
-                        currency: _currency,
-                        onAdd: _addSale,
-                        onEdit: _editSale,
-                        onDelete: (id) => _repo.deleteSale(id),
-                      ),
-                      _ExpensesTab(
-                        expenses: day.expenses,
-                        currency: _currency,
-                        onAdd: _addExpense,
-                        onDelete: (id) => _repo.deleteExpense(id),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+              );
+            },
           );
         },
       ),
       bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _resetToday,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48),
-                    foregroundColor: Colors.red.shade700,
-                    side: BorderSide(color: Colors.red.shade300),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final landscape =
+                MediaQuery.orientationOf(context) == Orientation.landscape;
+            final barHeight = landscape ? 40.0 : 48.0;
+            return Padding(
+              padding: EdgeInsets.fromLTRB(16, landscape ? 4 : 8, 16, landscape ? 6 : 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _resetToday,
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: Size.fromHeight(barHeight),
+                        foregroundColor: Colors.red.shade700,
+                        side: BorderSide(color: Colors.red.shade300),
+                        visualDensity: landscape
+                            ? VisualDensity.compact
+                            : VisualDensity.standard,
+                      ),
+                      icon: const Icon(Icons.restart_alt, size: 20),
+                      label: const Text('Reset'),
+                    ),
                   ),
-                  icon: const Icon(Icons.restart_alt, size: 20),
-                  label: const Text('Reset'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: FilledButton.icon(
-                  onPressed: () async {
-                    final openDay = await _repo.getOpenDay();
-                    if (!mounted) return;
-                    await _closeDay(openDay);
-                  },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.charcoal,
-                    minimumSize: const Size.fromHeight(48),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        final openDay = await _repo.getOpenDay();
+                        if (!mounted) return;
+                        await _closeDay(openDay);
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.charcoal,
+                        minimumSize: Size.fromHeight(barHeight),
+                        visualDensity: landscape
+                            ? VisualDensity.compact
+                            : VisualDensity.standard,
+                      ),
+                      icon: const Icon(Icons.lock_outline),
+                      label: Text(
+                        'Close day',
+                        style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
+                      ),
+                    ),
                   ),
-                  icon: const Icon(Icons.lock_outline),
-                  label: Text('Close day', style: GoogleFonts.cinzel(fontWeight: FontWeight.w700)),
-                ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );
@@ -348,7 +407,9 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
 }
 
 class _AccountingDateTimeHeader extends StatefulWidget {
-  const _AccountingDateTimeHeader();
+  const _AccountingDateTimeHeader({this.compact = false});
+
+  final bool compact;
 
   @override
   State<_AccountingDateTimeHeader> createState() => _AccountingDateTimeHeaderState();
@@ -377,15 +438,23 @@ class _AccountingDateTimeHeaderState extends State<_AccountingDateTimeHeader> {
   Widget build(BuildContext context) {
     final dateStr = DateFormat('EEEE, dd MMMM yyyy').format(_now);
     final timeStr = DateFormat('hh:mm:ss a').format(_now);
+    final compact = widget.compact;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: compact ? 6 : 10,
+      ),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.gold.withValues(alpha: 0.45)),
         boxShadow: [
-          BoxShadow(color: AppColors.gold.withValues(alpha: 0.12), blurRadius: 8, offset: const Offset(0, 2)),
+          BoxShadow(
+            color: AppColors.gold.withValues(alpha: 0.12),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
         ],
       ),
       child: Row(
@@ -393,32 +462,44 @@ class _AccountingDateTimeHeaderState extends State<_AccountingDateTimeHeader> {
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
                   dateStr,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.cinzel(
-                    fontSize: 15,
+                    fontSize: compact ? 13 : 15,
                     fontWeight: FontWeight.w700,
                     color: AppColors.deepGold,
                     height: 1.2,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  'Today’s accounts',
-                  style: TextStyle(fontSize: 11, color: Colors.black.withValues(alpha: 0.5)),
-                ),
+                if (!compact) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'Today’s accounts',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.black.withValues(alpha: 0.5),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-          Text(
-            timeStr,
-            style: GoogleFonts.playfairDisplay(
-              fontSize: 22,
-              fontWeight: FontWeight.w600,
-              color: AppColors.charcoal,
-              letterSpacing: 0.5,
-              height: 1,
+          const SizedBox(width: 8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              timeStr,
+              style: GoogleFonts.playfairDisplay(
+                fontSize: compact ? 18 : 22,
+                fontWeight: FontWeight.w600,
+                color: AppColors.charcoal,
+                letterSpacing: 0.5,
+                height: 1,
+              ),
             ),
           ),
         ],

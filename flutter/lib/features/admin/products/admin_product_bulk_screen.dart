@@ -190,7 +190,7 @@ class _AdminProductBulkScreenState extends State<AdminProductBulkScreen> {
 
     final ok = await _confirmDestructive(
       title: 'Delete matching products',
-      message: 'This will permanently delete $count product(s) matching the current filters.',
+      message: 'This will move $count product(s) matching the current filters to deleted (not permanent).',
       confirmWord: 'DELETE',
     );
     if (!ok || !mounted) return;

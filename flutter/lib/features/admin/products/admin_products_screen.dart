@@ -10,6 +10,7 @@ import 'package:sammy_jewellers/features/admin/products/admin_product_bulk_scree
 import 'package:sammy_jewellers/features/admin/products/admin_product_form_screen.dart';
 import 'package:sammy_jewellers/features/admin/products/utils/product_image_recompress.dart';
 import 'package:sammy_jewellers/features/admin/products/utils/weight_presets.dart';
+import 'package:sammy_jewellers/features/admin/widgets/admin_show_deleted_bar.dart';
 
 class AdminProductsScreen extends StatefulWidget {
   const AdminProductsScreen({super.key});
@@ -19,10 +20,12 @@ class AdminProductsScreen extends StatefulWidget {
 }
 
 class _AdminProductsScreenState extends State<AdminProductsScreen> {
+  /// Space so sticky Apply / list content clear the extended FAB.
+  static const _fabBottomClearance = 88.0;
+
   final _repo = ProductRepository();
   final _recompress = ProductImageRecompressService();
   final _productIdCtrl = TextEditingController();
-  late final Stream<List<ProductModel>> _productsStream = _repo.watchProducts();
 
   /// Draft filter values (edited before Apply).
   String _draftType = 'All';
@@ -40,9 +43,17 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   /// Products load only after the user taps Apply.
   bool _hasApplied = false;
 
+  /// After Apply, filters collapse so the list starts at the top.
+  bool _filtersExpanded = true;
+
   /// Multi-select mode for image recompress.
   bool _selectMode = false;
   final Set<String> _selectedIds = {};
+
+  bool _showDeleted = false;
+
+  Stream<List<ProductModel>> get _productsStream =>
+      _repo.watchProducts(includeDeleted: _showDeleted);
 
   bool get _hasActiveFilters =>
       _productIdQ.trim().isNotEmpty ||
@@ -94,6 +105,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       _audienceFilter = _draftAudience;
       _bannerTypeFilter = _draftBannerType;
       _hasApplied = true;
+      _filtersExpanded = false;
       _selectedIds.clear();
     });
   }
@@ -111,9 +123,21 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       _audienceFilter = null;
       _bannerTypeFilter = null;
       _hasApplied = false;
+      _filtersExpanded = true;
       _selectMode = false;
       _selectedIds.clear();
     });
+  }
+
+  String get _appliedFilterSummary {
+    final parts = <String>[];
+    if (_productIdQ.trim().isNotEmpty) parts.add('ID: ${_productIdQ.trim()}');
+    if (_type != 'All') parts.add(_type);
+    if (_weightPreset != null) parts.add(_weightPreset!);
+    if (_audienceFilter != null) parts.add(_audienceFilter!);
+    if (_bannerTypeFilter != null) parts.add(_bannerTypeFilter!);
+    if (parts.isEmpty) return 'All products';
+    return parts.join(' · ');
   }
 
   void _toggleSelectMode() {
@@ -539,7 +563,12 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
               : products.isEmpty
                   ? const Center(child: Text('No products match these filters.'))
                   : ListView.separated(
-                      padding: EdgeInsets.fromLTRB(12, 12, 12, _selectMode ? 24 : 80),
+                      padding: EdgeInsets.fromLTRB(
+                        12,
+                        12,
+                        12,
+                        _selectMode ? 24 : _fabBottomClearance,
+                      ),
                       itemCount: products.length,
                       separatorBuilder: (context, index) => const SizedBox(height: 8),
                       itemBuilder: (context, index) {
@@ -635,32 +664,84 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                             ..add(p.id);
                                         });
                                         await _compressSelected([p]);
+                                      } else if (value == 'restore') {
+                                        try {
+                                          await _repo.restoreProduct(p.id);
+                                          if (!mounted) return;
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(content: Text('Product restored')),
+                                          );
+                                        } catch (e) {
+                                          if (!mounted) return;
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(content: Text('Failed: $e')),
+                                          );
+                                        }
                                       } else if (value == 'delete') {
-                                        final ok = await confirmDeleteProductDialog(context, p);
-                                        if (ok) {
-                                          await _repo.deleteProduct(p.id);
+                                        final forever = p.isDeleted || _showDeleted;
+                                        final ok = forever
+                                            ? await showDialog<bool>(
+                                                  context: context,
+                                                  builder: (ctx) => AlertDialog(
+                                                    title: const Text('Delete forever'),
+                                                    content: Text(
+                                                      'Permanently delete ${p.displayProductId}? This cannot be undone.',
+                                                    ),
+                                                    actions: [
+                                                      TextButton(
+                                                        onPressed: () => Navigator.pop(ctx, false),
+                                                        child: const Text('Cancel'),
+                                                      ),
+                                                      FilledButton(
+                                                        onPressed: () => Navigator.pop(ctx, true),
+                                                        style: FilledButton.styleFrom(
+                                                          backgroundColor: Colors.red.shade700,
+                                                        ),
+                                                        child: const Text('Delete forever'),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                )
+                                            : await confirmDeleteProductDialog(context, p);
+                                        if (ok == true) {
+                                          if (forever) {
+                                            await _repo.permanentlyDeleteProduct(p.id);
+                                          } else {
+                                            await _repo.deleteProduct(p.id);
+                                          }
                                         }
                                       }
                                     },
-                                    itemBuilder: (context) => const [
-                                      PopupMenuItem(value: 'edit', child: Text('Edit')),
+                                    itemBuilder: (context) => [
+                                      if (!_showDeleted) ...[
+                                        const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                                        const PopupMenuItem(
+                                          value: 'compress',
+                                          child: Text('Compress image'),
+                                        ),
+                                      ],
+                                      if (_showDeleted)
+                                        const PopupMenuItem(value: 'restore', child: Text('Restore')),
                                       PopupMenuItem(
-                                        value: 'compress',
-                                        child: Text('Compress image'),
+                                        value: 'delete',
+                                        child: Text(
+                                          _showDeleted ? 'Delete forever' : 'Delete',
+                                        ),
                                       ),
-                                      PopupMenuItem(value: 'delete', child: Text('Delete')),
                                     ],
                                   ),
                             onTap: _selectMode
                                 ? () => _toggleSelected(p.id)
-                                : () {
+                                : _showDeleted
+                                    ? null
+                                    : () {
                                     Navigator.of(context).push(
                                       MaterialPageRoute(
                                         builder: (_) => AdminProductFormScreen(product: p),
                                       ),
                                     );
                                   },
-                            onLongPress: _selectMode
+                            onLongPress: _selectMode || _showDeleted
                                 ? null
                                 : () async {
                                     final ok = await confirmDeleteProductDialog(context, p);
@@ -677,6 +758,37 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
     );
   }
 
+  Future<void> _clearDeletedProducts() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear all deleted'),
+        content: const Text(
+          'Permanently delete every soft-deleted product? This cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Clear all'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final n = await _repo.clearDeletedProducts();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Permanently deleted $n product(s)')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
@@ -684,32 +796,41 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
     return AdminPageScaffold(
       title: _selectMode ? 'Select to compress' : 'Manage Products',
       actions: [
-        if (_hasApplied)
+        if (_hasApplied) ...[
           IconButton(
-            tooltip: _selectMode ? 'Exit selection' : 'Compress images',
-            onPressed: _toggleSelectMode,
-            icon: Icon(_selectMode ? Icons.close : Icons.compress),
+            tooltip: _filtersExpanded ? 'Hide filters' : 'Show filters',
+            onPressed: () => setState(() => _filtersExpanded = !_filtersExpanded),
+            icon: Icon(_filtersExpanded ? Icons.filter_alt_off : Icons.filter_alt),
           ),
-        IconButton(
-          tooltip: 'Bulk edit / delete',
-          onPressed: () async {
-            await Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const AdminProductBulkScreen()),
-            );
-          },
-          icon: const Icon(Icons.playlist_add_check_circle_outlined),
-        ),
-        IconButton(
-          tooltip: 'Bulk upload from folder',
-          onPressed: () async {
-            await Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const AdminBulkUploadScreen()),
-            );
-          },
-          icon: const Icon(Icons.create_new_folder_outlined),
-        ),
+          if (!_showDeleted)
+            IconButton(
+              tooltip: _selectMode ? 'Exit selection' : 'Compress images',
+              onPressed: _toggleSelectMode,
+              icon: Icon(_selectMode ? Icons.close : Icons.compress),
+            ),
+        ],
+        if (!_showDeleted) ...[
+          IconButton(
+            tooltip: 'Bulk edit / delete',
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AdminProductBulkScreen()),
+              );
+            },
+            icon: const Icon(Icons.playlist_add_check_circle_outlined),
+          ),
+          IconButton(
+            tooltip: 'Bulk upload from folder',
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AdminBulkUploadScreen()),
+              );
+            },
+            icon: const Icon(Icons.create_new_folder_outlined),
+          ),
+        ],
       ],
-      floatingActionButton: _selectMode
+      floatingActionButton: _selectMode || _showDeleted
           ? null
           : FloatingActionButton.extended(
               onPressed: () async {
@@ -727,50 +848,136 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       body: LayoutBuilder(
         builder: (context, constraints) {
           if (!_hasApplied) {
+            // Keep Clear / Apply above the Add product FAB.
             return Column(
               children: [
+                AdminShowDeletedBar(
+                  showDeleted: _showDeleted,
+                  onChanged: (v) => setState(() {
+                    _showDeleted = v;
+                    if (v) {
+                      _selectMode = false;
+                      _selectedIds.clear();
+                      _hasApplied = true;
+                      _filtersExpanded = false;
+                    }
+                  }),
+                  onClearDeleted: _clearDeletedProducts,
+                  clearEnabled: false,
+                ),
                 Expanded(child: _buildFiltersPanel()),
                 const Padding(
-                  padding: EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
                   child: Text(
                     'Choose filters (or All) and tap Apply filter to load products.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.black54, height: 1.35, fontSize: 13),
                   ),
                 ),
+                SizedBox(height: _selectMode ? 8 : _fabBottomClearance),
               ],
             );
           }
 
-          final filterHeight = (constraints.maxHeight * 0.40).clamp(230.0, 340.0);
+          final productList = Expanded(
+            child: StreamBuilder<List<ProductModel>>(
+              stream: _productsStream,
+              builder: (context, snap) {
+                if (snap.hasError) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'Could not load products.\n${snap.error}',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
+                }
+                if (!snap.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                return _buildProductList(snap.data!, currency);
+              },
+            ),
+          );
+
+          if (!_filtersExpanded) {
+            return Column(
+              children: [
+                AdminShowDeletedBar(
+                  showDeleted: _showDeleted,
+                  onChanged: (v) => setState(() {
+                    _showDeleted = v;
+                    if (v) {
+                      _selectMode = false;
+                      _selectedIds.clear();
+                    }
+                  }),
+                  onClearDeleted: _clearDeletedProducts,
+                  clearEnabled: true,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                  child: Material(
+                    color: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: AppColors.gold.withValues(alpha: 0.45)),
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => setState(() => _filtersExpanded = true),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.filter_alt, size: 20, color: AppColors.deepGold),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _showDeleted ? 'Deleted products' : _appliedFilterSummary,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => setState(() => _filtersExpanded = true),
+                              child: const Text('Change'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                productList,
+                SizedBox(height: _selectMode ? 8 : _fabBottomClearance),
+              ],
+            );
+          }
+
           return Column(
             children: [
+              AdminShowDeletedBar(
+                showDeleted: _showDeleted,
+                onChanged: (v) => setState(() {
+                  _showDeleted = v;
+                  if (v) {
+                    _selectMode = false;
+                    _selectedIds.clear();
+                  }
+                }),
+                onClearDeleted: _clearDeletedProducts,
+                clearEnabled: true,
+              ),
               SizedBox(
-                height: filterHeight,
+                height: (constraints.maxHeight * 0.40).clamp(230.0, 340.0),
                 child: _buildFiltersPanel(),
               ),
-              Expanded(
-                child: StreamBuilder<List<ProductModel>>(
-                  stream: _productsStream,
-                  builder: (context, snap) {
-                    if (snap.hasError) {
-                      return Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(
-                            'Could not load products.\n${snap.error}',
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      );
-                    }
-                    if (!snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    return _buildProductList(snap.data!, currency);
-                  },
-                ),
-              ),
+              productList,
+              SizedBox(height: _selectMode ? 8 : _fabBottomClearance),
             ],
           );
         },

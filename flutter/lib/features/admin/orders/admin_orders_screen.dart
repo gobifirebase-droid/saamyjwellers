@@ -6,6 +6,7 @@ import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
 import 'package:sammy_jewellers/core/widgets/product_image.dart';
 import 'package:sammy_jewellers/data/models/cart_item.dart';
 import 'package:sammy_jewellers/data/repositories/order_repository.dart';
+import 'package:sammy_jewellers/features/admin/widgets/admin_show_deleted_bar.dart';
 
 class AdminOrdersScreen extends StatefulWidget {
   const AdminOrdersScreen({super.key});
@@ -32,6 +33,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
   DateTime? _fromDate;
   DateTime? _toDate;
   bool _filtersVisible = false;
+  bool _showDeleted = false;
 
   bool get _hasActiveFilters =>
       _orderIdQ.trim().isNotEmpty ||
@@ -150,16 +152,23 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
   String _fmtDay(DateTime? d) => d == null ? 'Any' : DateFormat('dd MMM yyyy').format(d);
 
   Future<void> _clearAllOrders() async {
+    if (_showDeleted) {
+      await _clearDeleted();
+      return;
+    }
     final ctrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Clear all orders'),
+        title: const Text('Delete all live orders'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('This permanently deletes every order record. Type DELETE to confirm.'),
+            const Text(
+              'Moves every live order to deleted (not permanent). '
+              'Type DELETE to confirm.',
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: ctrl,
@@ -173,7 +182,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
           FilledButton(
             onPressed: () => Navigator.pop(ctx, ctrl.text.trim() == 'DELETE'),
             style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-            child: const Text('Clear all'),
+            child: const Text('Move to deleted'),
           ),
         ],
       ),
@@ -184,7 +193,40 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
     try {
       final n = await _repo.clearAllOrders();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Cleared $n order(s)')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Moved $n order(s) to deleted')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+    }
+  }
+
+  Future<void> _clearDeleted() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear all deleted'),
+        content: const Text(
+          'Permanently delete every soft-deleted online order? This cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Clear all'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final n = await _repo.clearDeletedOrders();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Permanently deleted $n order(s)')),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
@@ -200,7 +242,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
       title: 'Orders',
       actions: [
         IconButton(
-          tooltip: 'Clear all orders',
+          tooltip: _showDeleted ? 'Clear deleted forever' : 'Move all live orders to deleted',
           onPressed: _clearAllOrders,
           icon: Icon(Icons.delete_sweep_outlined, color: Colors.red.shade700),
         ),
@@ -214,7 +256,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
         ),
       ],
       body: StreamBuilder<List<OrderModel>>(
-        stream: _repo.watchAllOrders(),
+        stream: _repo.watchAllOrders(includeDeleted: _showDeleted),
         builder: (context, snap) {
           if (snap.hasError) {
             return Center(
@@ -236,6 +278,12 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
 
           return Column(
             children: [
+              AdminShowDeletedBar(
+                showDeleted: _showDeleted,
+                onChanged: (v) => setState(() => _showDeleted = v),
+                onClearDeleted: _clearDeleted,
+                clearEnabled: allOrders.isNotEmpty,
+              ),
               if (_filtersVisible)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -481,7 +529,14 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
 
   void _openDetail(BuildContext context, OrderModel order, OrderRepository repo) {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => _OrderDetailScreen(orderId: order.id, initial: order, repo: repo)),
+      MaterialPageRoute(
+        builder: (_) => _OrderDetailScreen(
+          orderId: order.id,
+          initial: order,
+          repo: repo,
+          showingDeletedList: _showDeleted,
+        ),
+      ),
     );
   }
 }
@@ -515,11 +570,17 @@ class _StatusChip extends StatelessWidget {
 }
 
 class _OrderDetailScreen extends StatelessWidget {
-  const _OrderDetailScreen({required this.orderId, required this.initial, required this.repo});
+  const _OrderDetailScreen({
+    required this.orderId,
+    required this.initial,
+    required this.repo,
+    this.showingDeletedList = false,
+  });
 
   final String orderId;
   final OrderModel initial;
   final OrderRepository repo;
+  final bool showingDeletedList;
 
   @override
   Widget build(BuildContext context) {
@@ -527,7 +588,7 @@ class _OrderDetailScreen extends StatelessWidget {
     final dateFmt = DateFormat('dd MMM yyyy, hh:mm a');
 
     return StreamBuilder<List<OrderModel>>(
-      stream: repo.watchAllOrders(),
+      stream: repo.watchAllOrders(includeDeleted: showingDeletedList || initial.isDeleted),
       builder: (context, snap) {
         final list = snap.data;
         OrderModel order = initial;
@@ -593,20 +654,83 @@ class _OrderDetailScreen extends StatelessWidget {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('Order email resent to shop inbox')),
                       );
+                    } else if (value == 'delete') {
+                      final forever = order.isDeleted || showingDeletedList;
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: Text(forever ? 'Delete forever' : 'Delete order'),
+                          content: Text(
+                            forever
+                                ? 'Permanently delete this order? This cannot be undone.'
+                                : 'Move this order to deleted?',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.red.shade700,
+                              ),
+                              child: Text(forever ? 'Delete forever' : 'Delete'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok != true) return;
+                      if (forever) {
+                        await repo.permanentlyDeleteOrder(order.id);
+                      } else {
+                        await repo.deleteOrder(order.id);
+                      }
+                      if (!context.mounted) return;
+                      Navigator.of(context).pop();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            forever
+                                ? 'Order permanently deleted'
+                                : 'Order moved to deleted',
+                          ),
+                        ),
+                      );
+                    } else if (value == 'restore') {
+                      await repo.restoreOrder(order.id);
+                      if (!context.mounted) return;
+                      Navigator.of(context).pop();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Order restored')),
+                      );
                     }
                   } catch (e) {
                     if (!context.mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
                   }
                 },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'status:placed', child: Text('Placed')),
-                  PopupMenuItem(value: 'status:confirmed', child: Text('Confirmed')),
-                  PopupMenuItem(value: 'status:shipped', child: Text('Shipped')),
-                  PopupMenuItem(value: 'status:delivered', child: Text('Delivered')),
-                  PopupMenuItem(value: 'status:cancelled', child: Text('Cancelled')),
-                  PopupMenuDivider(),
-                  PopupMenuItem(value: 'resend_email', child: Text('Resend email to shop')),
+                itemBuilder: (_) => [
+                  if (!(order.isDeleted || showingDeletedList)) ...[
+                    const PopupMenuItem(value: 'status:placed', child: Text('Placed')),
+                    const PopupMenuItem(value: 'status:confirmed', child: Text('Confirmed')),
+                    const PopupMenuItem(value: 'status:shipped', child: Text('Shipped')),
+                    const PopupMenuItem(value: 'status:delivered', child: Text('Delivered')),
+                    const PopupMenuItem(value: 'status:cancelled', child: Text('Cancelled')),
+                    const PopupMenuDivider(),
+                    const PopupMenuItem(value: 'resend_email', child: Text('Resend email to shop')),
+                  ],
+                  if (order.isDeleted || showingDeletedList)
+                    const PopupMenuItem(value: 'restore', child: Text('Restore')),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Text(
+                      order.isDeleted || showingDeletedList
+                          ? 'Delete forever'
+                          : 'Delete',
+                      style: TextStyle(color: Colors.red.shade700),
+                    ),
+                  ),
                 ],
               ),
             ],

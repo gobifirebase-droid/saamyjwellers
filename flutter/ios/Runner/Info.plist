@@ -72,6 +72,11 @@
 	<string>Saamy Jewellers needs camera access so admins can photograph jewellery for the catalog.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saamy Jewellers may save processed product images to your library when you export them.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>https</string>
+		<string>whatsapp</string>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

@@ -61,6 +61,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen> {
         _loading = false;
         _error = null;
       });
+      // Shop email is sent in the background by the repository.
     } catch (e) {
       if (!mounted) return;
       setState(() {

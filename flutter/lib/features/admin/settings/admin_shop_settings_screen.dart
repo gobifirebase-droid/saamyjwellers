@@ -4,7 +4,7 @@ import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
 import 'package:sammy_jewellers/data/models/shop_settings.dart';
 import 'package:sammy_jewellers/data/repositories/shop_settings_repository.dart';
 
-/// Admin: online mode + store contact / enquiry & order email settings.
+/// Admin: online mode + EmailJS notify + customer-facing contact.
 class AdminShopSettingsScreen extends StatefulWidget {
   const AdminShopSettingsScreen({super.key});
 
@@ -21,10 +21,12 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
   final _emailJsServiceCtrl = TextEditingController();
   final _emailJsTemplateCtrl = TextEditingController();
   final _emailJsPublicKeyCtrl = TextEditingController();
+  final _emailJsPrivateKeyCtrl = TextEditingController();
 
   bool _loading = true;
   bool _saving = false;
   bool _onlineMode = true;
+  bool _obscurePrivateKey = true;
 
   @override
   void initState() {
@@ -41,6 +43,7 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
     _emailJsServiceCtrl.dispose();
     _emailJsTemplateCtrl.dispose();
     _emailJsPublicKeyCtrl.dispose();
+    _emailJsPrivateKeyCtrl.dispose();
     super.dispose();
   }
 
@@ -57,6 +60,7 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
         _emailJsServiceCtrl.text = s.emailJsServiceId;
         _emailJsTemplateCtrl.text = s.emailJsTemplateId;
         _emailJsPublicKeyCtrl.text = s.emailJsPublicKey;
+        _emailJsPrivateKeyCtrl.text = s.emailJsPrivateKey;
         _loading = false;
       });
     } catch (e) {
@@ -113,6 +117,7 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
           emailJsServiceId: _emailJsServiceCtrl.text,
           emailJsTemplateId: _emailJsTemplateCtrl.text,
           emailJsPublicKey: _emailJsPublicKeyCtrl.text,
+          emailJsPrivateKey: _emailJsPrivateKeyCtrl.text,
         ),
       );
       if (!mounted) return;
@@ -136,7 +141,10 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
           onPressed: _saving || _loading ? null : _save,
           child: Text(
             'Save',
-            style: TextStyle(color: Colors.white.withValues(alpha: _saving ? 0.5 : 1), fontWeight: FontWeight.w700),
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: _saving ? 0.5 : 1),
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
       ],
@@ -188,7 +196,7 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
                       const SizedBox(height: 6),
                       const Text(
                         'Separate inboxes for enquiries vs orders. '
-                        'Enter multiple addresses separated by comma or new line.',
+                        'Enter multiple addresses separated by comma, semicolon, or new line.',
                         style: TextStyle(fontSize: 12, color: Colors.black54),
                       ),
                       const SizedBox(height: 14),
@@ -226,9 +234,8 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
                       ),
                       const SizedBox(height: 6),
                       const Text(
-                        'Create a free EmailJS account, add an email service + template with '
-                        '{{to_email}}, {{subject}}, {{message}}. In Account → Security, allow '
-                        'API for non-browser applications. Paste IDs below.',
+                        'Template uses {{email}}, {{subject}}, {{content}}. Multi-email OK. '
+                        'Private key needed when Use Private Key is ON. Origin localhost for mobile.',
                         style: TextStyle(fontSize: 12, color: Colors.black54, height: 1.35),
                       ),
                       const SizedBox(height: 14),
@@ -258,6 +265,26 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
                           isDense: true,
                         ),
                       ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _emailJsPrivateKeyCtrl,
+                        obscureText: _obscurePrivateKey,
+                        decoration: InputDecoration(
+                          labelText: 'EmailJS Private Key (optional)',
+                          hintText: 'Required if Use Private Key is ON',
+                          isDense: true,
+                          suffixIcon: IconButton(
+                            tooltip: _obscurePrivateKey ? 'Show' : 'Hide',
+                            onPressed: () =>
+                                setState(() => _obscurePrivateKey = !_obscurePrivateKey),
+                            icon: Icon(
+                              _obscurePrivateKey
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                            ),
+                          ),
+                        ),
+                      ),
                       const SizedBox(height: 18),
                       const Text(
                         'Customer-facing contact',
@@ -273,8 +300,7 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
                         controller: _contactEmailCtrl,
                         keyboardType: TextInputType.emailAddress,
                         decoration: const InputDecoration(
-                          labelText: 'Email for store contact',
-                          hintText: ShopSettings.defaultStoreContactEmail,
+                          labelText: 'Store contact email',
                           isDense: true,
                         ),
                       ),
@@ -283,8 +309,7 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
                         controller: _phoneCtrl,
                         keyboardType: TextInputType.phone,
                         decoration: const InputDecoration(
-                          labelText: 'Phone to contact store',
-                          hintText: ShopSettings.defaultStoreContactPhone,
+                          labelText: 'Store contact phone',
                           isDense: true,
                         ),
                       ),

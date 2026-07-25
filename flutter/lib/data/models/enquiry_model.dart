@@ -1,4 +1,6 @@
 import 'package:sammy_jewellers/data/models/cart_item.dart';
+import 'package:sammy_jewellers/data/models/pending_email_draft.dart';
+import 'package:sammy_jewellers/data/models/soft_delete.dart';
 
 /// Customer product enquiry (offline / interest mode), stored separately
 /// from orders in the `enquiries` collection.
@@ -18,8 +20,10 @@ class EnquiryModel {
     this.status = 'new',
     this.emailNotified = false,
     this.emailError = '',
+    this.pendingEmail = const PendingEmailDraft(subject: '', content: '', recipients: []),
     this.productIds = const [],
     this.productCodes = const [],
+    this.deletedAt,
   });
 
   final String id;
@@ -35,9 +39,14 @@ class EnquiryModel {
   final String status;
   final bool emailNotified;
   final String emailError;
+  final PendingEmailDraft pendingEmail;
   final DateTime createdAt;
   final List<String> productIds;
   final List<String> productCodes;
+  /// Soft-delete timestamp; null = live.
+  final DateTime? deletedAt;
+
+  bool get isDeleted => SoftDelete.isDeleted(deletedAt);
 
   factory EnquiryModel.fromMap(String id, Map<String, dynamic> map) {
     final rawItems = map['items'];
@@ -81,10 +90,16 @@ class EnquiryModel {
       status: map['status'] as String? ?? 'new',
       emailNotified: map['emailNotified'] as bool? ?? false,
       emailError: map['emailError'] as String? ?? '',
+      pendingEmail: PendingEmailDraft.fromMap(
+        map['pendingEmail'] is Map
+            ? Map<String, dynamic>.from(map['pendingEmail'] as Map)
+            : null,
+      ),
       createdAt: DateTime.tryParse(map['createdAt'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),
       productIds: productIds,
       productCodes: productCodes,
+      deletedAt: SoftDelete.parseDeletedAt(map['deletedAt']),
     );
   }
 

@@ -193,11 +193,6 @@ class _AdminBulkUploadScreenState extends State<AdminBulkUploadScreen> {
         _uploadOk++;
       } catch (e) {
         _uploadFail++;
-        assert(() {
-          // ignore: avoid_print
-          print('Bulk upload failed for ${img.name}: $e');
-          return true;
-        }());
       }
     }
 

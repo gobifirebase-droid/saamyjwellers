@@ -1,4 +1,6 @@
+import 'package:sammy_jewellers/data/models/pending_email_draft.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
+import 'package:sammy_jewellers/data/models/soft_delete.dart';
 
 /// One line in the customer's in-memory cart.
 class CartItem {
@@ -118,6 +120,9 @@ class OrderModel {
   final DateTime placedAt;
   final bool emailNotified;
   final String emailError;
+  final PendingEmailDraft pendingEmail;
+  /// Soft-delete timestamp; null = live.
+  final DateTime? deletedAt;
 
   const OrderModel({
     required this.id,
@@ -137,10 +142,14 @@ class OrderModel {
     required this.placedAt,
     this.emailNotified = false,
     this.emailError = '',
+    this.pendingEmail = const PendingEmailDraft(subject: '', content: '', recipients: []),
+    this.deletedAt,
   });
 
   double get totalWeightGrams =>
       items.fold(0, (sum, i) => sum + (i.weightGrams * i.quantity));
+
+  bool get isDeleted => SoftDelete.isDeleted(deletedAt);
 
   String get paymentMethodLabel {
     switch (paymentMethod) {
@@ -200,6 +209,12 @@ class OrderModel {
           DateTime.now(),
       emailNotified: map['emailNotified'] as bool? ?? false,
       emailError: map['emailError'] as String? ?? '',
+      pendingEmail: PendingEmailDraft.fromMap(
+        map['pendingEmail'] is Map
+            ? Map<String, dynamic>.from(map['pendingEmail'] as Map)
+            : null,
+      ),
+      deletedAt: SoftDelete.parseDeletedAt(map['deletedAt']),
     );
   }
 }

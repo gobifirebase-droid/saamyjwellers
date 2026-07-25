@@ -14,6 +14,7 @@ import 'package:sammy_jewellers/data/models/cart_item.dart';
 import 'package:sammy_jewellers/data/models/catalog_display_settings.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
 import 'package:sammy_jewellers/data/models/shop_settings.dart';
+import 'package:sammy_jewellers/data/models/soft_delete.dart';
 import 'package:sammy_jewellers/data/models/user_model.dart';
 import 'package:sammy_jewellers/data/repositories/enquiry_repository.dart';
 import 'package:sammy_jewellers/data/repositories/product_repository.dart'
@@ -84,7 +85,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
   String? _catalogBannerFilter;
   /// Catalog filter sheet: null = all audiences (M/W/B/K).
   String? _audienceFilter;
-  /// none | asc | desc
+  /// Digits-only product ID filter (forms SJ-######). Empty = no ID filter.
+  String _productIdDigits = '';
+  /// none | asc | desc | id_asc | id_desc
   String _weightSort = 'none';
   static const int _batchSize = 16;
   int _visibleCount = _batchSize;
@@ -248,6 +251,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final sheetBanner = _catalogBannerFilter;
     final audienceFilter = _audienceFilter;
     final weightPreset = _weightPreset;
+    final idCode = SoftDelete.productCodeFromDigits(_productIdDigits);
     return products.where((p) {
       // Home catalog: all products. Banner tap: only matching banner type.
       final bannerOk = bannerFilter == null ||
@@ -259,20 +263,35 @@ class _CatalogScreenState extends State<CatalogScreen> {
           ProductBannerType.normalize(p.bannerType) ==
               ProductBannerType.normalize(sheetBanner);
       final audienceOk = matchesAudienceFilter(p, audienceFilter);
+      final idOk = idCode.isEmpty ||
+          p.displayProductId.toUpperCase() == idCode ||
+          p.productCode.toUpperCase() == idCode;
       if (!bannerOk) return false;
       // In banner mode, skip category/weight — show collection only.
-      if (bannerFilter != null) return true;
-      return catOk && weightOk && sheetBannerOk && audienceOk;
+      if (bannerFilter != null) return idOk;
+      return catOk && weightOk && sheetBannerOk && audienceOk && idOk;
     }).toList();
   }
 
-  /// Order products for display: weight sort when set, else stable shuffle.
+  /// Order products for display: weight / product-ID sort when set, else shuffle.
   List<ProductModel> _orderForDisplay(List<ProductModel> filtered) {
     if (_weightSort == 'asc' || _weightSort == 'desc') {
       final next = List<ProductModel>.from(filtered);
       next.sort((a, b) {
         final cmp = a.weightGrams.compareTo(b.weightGrams);
         return _weightSort == 'asc' ? cmp : -cmp;
+      });
+      _shuffleKey = null;
+      _shuffledCache = next;
+      return next;
+    }
+    if (_weightSort == 'id_asc' || _weightSort == 'id_desc') {
+      final next = List<ProductModel>.from(filtered);
+      next.sort((a, b) {
+        final cmp = a.displayProductId
+            .toUpperCase()
+            .compareTo(b.displayProductId.toUpperCase());
+        return _weightSort == 'id_asc' ? cmp : -cmp;
       });
       _shuffleKey = null;
       _shuffledCache = next;
@@ -285,6 +304,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       _catalogBannerFilter ?? '',
       _audienceFilter ?? '',
       _weightPreset ?? '',
+      _productIdDigits,
       ...filtered.map((p) => p.id),
     ].join('|');
     if (_shuffleKey == key && _shuffledCache.length == filtered.length) {
@@ -317,6 +337,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       _catalogBannerFilter = null;
       _audienceFilter = null;
       _weightPreset = null;
+      _productIdDigits = '';
       _weightSort = 'none';
       _resetVisible();
     });
@@ -325,7 +346,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
   bool get _hasExtraFilters =>
       _catalogBannerFilter != null ||
       _audienceFilter != null ||
-      _weightPreset != null;
+      _weightPreset != null ||
+      _productIdDigits.trim().isNotEmpty;
 
   bool get _hasActiveSort => _weightSort != 'none';
 
@@ -335,6 +357,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       initialWeightPreset: _weightPreset,
       initialBannerType: _catalogBannerFilter,
       initialAudience: _audienceFilter,
+      initialProductIdDigits: _productIdDigits,
       onWeightPresetChanged: (v) {
         setState(() {
           _weightPreset = v;
@@ -353,11 +376,18 @@ class _CatalogScreenState extends State<CatalogScreen> {
           _resetVisible();
         });
       },
+      onProductIdDigitsChanged: (v) {
+        setState(() {
+          _productIdDigits = v;
+          _resetVisible();
+        });
+      },
       onReset: () {
         setState(() {
           _weightPreset = null;
           _catalogBannerFilter = null;
           _audienceFilter = null;
+          _productIdDigits = '';
           _resetVisible();
         });
       },

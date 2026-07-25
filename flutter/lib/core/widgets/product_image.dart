@@ -335,7 +335,10 @@ Future<bool> confirmDeleteProductDialog(BuildContext context, ProductModel produ
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('Delete product?'),
-      content: Text('Remove ${product.displayProductId} from the catalog? This cannot be undone.'),
+      content: Text(
+        'Move ${product.displayProductId} to deleted? '
+        'It will leave the catalog but can be cleared later from Show deleted.',
+      ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         TextButton(

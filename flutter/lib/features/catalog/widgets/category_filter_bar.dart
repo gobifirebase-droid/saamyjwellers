@@ -116,6 +116,14 @@ class CategoryFilterBarDelegate extends SliverPersistentHeaderDelegate {
                             value: 'desc',
                             child: Text('Weight: high → low'),
                           ),
+                          PopupMenuItem(
+                            value: 'id_asc',
+                            child: Text('Product ID: A → Z'),
+                          ),
+                          PopupMenuItem(
+                            value: 'id_desc',
+                            child: Text('Product ID: Z → A'),
+                          ),
                         ],
                         child: Container(
                           height: 34,

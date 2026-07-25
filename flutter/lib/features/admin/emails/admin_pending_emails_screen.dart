@@ -4,6 +4,7 @@ import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
 import 'package:sammy_jewellers/data/models/cart_item.dart';
 import 'package:sammy_jewellers/data/models/enquiry_model.dart';
+import 'package:sammy_jewellers/data/models/pending_email_draft.dart';
 import 'package:sammy_jewellers/data/models/store_order_model.dart';
 import 'package:sammy_jewellers/data/repositories/enquiry_repository.dart';
 import 'package:sammy_jewellers/data/repositories/order_repository.dart';
@@ -16,9 +17,9 @@ class _PendingEmailItem {
     required this.kind,
     required this.id,
     required this.title,
-    required this.subtitle,
     required this.when,
     required this.error,
+    required this.pendingEmail,
     this.enquiry,
     this.order,
     this.storeOrder,
@@ -27,9 +28,9 @@ class _PendingEmailItem {
   final _PendingKind kind;
   final String id;
   final String title;
-  final String subtitle;
   final DateTime when;
   final String error;
+  final PendingEmailDraft pendingEmail;
   final EnquiryModel? enquiry;
   final OrderModel? order;
   final StoreOrderModel? storeOrder;
@@ -60,13 +61,13 @@ class _AdminPendingEmailsScreenState extends State<AdminPendingEmailsScreen> {
   final _storeOrderRepo = StoreOrderRepository();
   final _dateFmt = DateFormat('dd MMM yyyy, hh:mm a');
 
-  final _retrying = <String>{};
+  final _busy = <String>{};
 
   String _key(_PendingKind kind, String id) => '${kind.name}:$id';
 
   Future<void> _retry(_PendingEmailItem item) async {
     final key = _key(item.kind, item.id);
-    setState(() => _retrying.add(key));
+    setState(() => _busy.add(key));
     try {
       switch (item.kind) {
         case _PendingKind.enquiry:
@@ -89,7 +90,33 @@ class _AdminPendingEmailsScreenState extends State<AdminPendingEmailsScreen> {
         ),
       );
     } finally {
-      if (mounted) setState(() => _retrying.remove(key));
+      if (mounted) setState(() => _busy.remove(key));
+    }
+  }
+
+  Future<void> _markDone(_PendingEmailItem item) async {
+    final key = _key(item.kind, item.id);
+    setState(() => _busy.add(key));
+    try {
+      switch (item.kind) {
+        case _PendingKind.enquiry:
+          await _enquiryRepo.markEmailDone(item.id);
+        case _PendingKind.onlineOrder:
+          await _orderRepo.markEmailDone(item.id);
+        case _PendingKind.storeOrder:
+          await _storeOrderRepo.markEmailDone(item.id);
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${item.kindLabel} marked done')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    } finally {
+      if (mounted) setState(() => _busy.remove(key));
     }
   }
 
@@ -104,9 +131,9 @@ class _AdminPendingEmailsScreenState extends State<AdminPendingEmailsScreen> {
           kind: _PendingKind.enquiry,
           id: e.id,
           title: e.customerName.isEmpty ? e.id : e.customerName,
-          subtitle: '${e.mobileNumber} · ${e.productsLabel}',
           when: e.createdAt,
           error: e.emailError,
+          pendingEmail: e.pendingEmail,
           enquiry: e,
         ),
       ),
@@ -115,9 +142,9 @@ class _AdminPendingEmailsScreenState extends State<AdminPendingEmailsScreen> {
           kind: _PendingKind.onlineOrder,
           id: o.id,
           title: o.customerName.isEmpty ? o.username : o.customerName,
-          subtitle: '${o.mobileNumber} · ₹${o.paidAmount.toStringAsFixed(0)}',
           when: o.placedAt,
           error: o.emailError,
+          pendingEmail: o.pendingEmail,
           order: o,
         ),
       ),
@@ -126,9 +153,9 @@ class _AdminPendingEmailsScreenState extends State<AdminPendingEmailsScreen> {
           kind: _PendingKind.storeOrder,
           id: o.id,
           title: o.customerName,
-          subtitle: '${o.mobileNumber} · ₹${o.totalAmount.toStringAsFixed(0)}',
           when: o.createdAt,
           error: o.emailError,
+          pendingEmail: o.pendingEmail,
           storeOrder: o,
         ),
       ),
@@ -186,61 +213,83 @@ class _AdminPendingEmailsScreenState extends State<AdminPendingEmailsScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (context, index) {
                       final item = items[index];
-                      final busy = _retrying.contains(_key(item.kind, item.id));
+                      final busy = _busy.contains(_key(item.kind, item.id));
+                      final draft = item.pendingEmail;
+                      final to = draft.recipientsLabel.isEmpty ? '—' : draft.recipientsLabel;
+                      final subject = draft.subject.trim().isEmpty ? '—' : draft.subject.trim();
+                      final content = draft.content.trim().isEmpty ? '—' : draft.content.trim();
+
                       return Container(
+                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: AppColors.gold.withValues(alpha: 0.45)),
                         ),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-                          title: Text(
-                            '${item.kindLabel} · ${item.title}',
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                          ),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const SizedBox(height: 4),
-                              Text(item.subtitle, style: const TextStyle(fontSize: 12)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              '${item.kindLabel} · ${item.title}',
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _dateFmt.format(item.when),
+                              style: const TextStyle(fontSize: 11, color: Colors.black45),
+                            ),
+                            const SizedBox(height: 8),
+                            Text('To: $to', style: const TextStyle(fontSize: 12)),
+                            Text('Subject: $subject', style: const TextStyle(fontSize: 12)),
+                            const SizedBox(height: 4),
+                            Text(
+                              content,
+                              maxLines: 6,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, color: Colors.black87, height: 1.35),
+                            ),
+                            if (item.error.isNotEmpty) ...[
+                              const SizedBox(height: 8),
                               Text(
-                                _dateFmt.format(item.when),
-                                style: const TextStyle(fontSize: 11, color: Colors.black45),
+                                item.error,
+                                style: TextStyle(fontSize: 11, color: Colors.red.shade700, height: 1.3),
                               ),
-                              if (item.error.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  item.error,
-                                  style: TextStyle(fontSize: 11, color: Colors.red.shade700, height: 1.3),
+                            ] else ...[
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Email not sent yet (still pending or in progress).',
+                                style: TextStyle(fontSize: 11, color: Colors.black54),
+                              ),
+                            ],
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                FilledButton(
+                                  onPressed: busy ? null : () => _retry(item),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: AppColors.deepGold,
+                                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                                  ),
+                                  child: busy
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : const Text('Retry'),
                                 ),
-                              ] else ...[
-                                const SizedBox(height: 6),
-                                const Text(
-                                  'Email not sent yet (still pending or in progress).',
-                                  style: TextStyle(fontSize: 11, color: Colors.black54),
+                                OutlinedButton(
+                                  onPressed: busy ? null : () => _markDone(item),
+                                  child: const Text('Mark done'),
                                 ),
                               ],
-                            ],
-                          ),
-                          isThreeLine: true,
-                          trailing: FilledButton(
-                            onPressed: busy ? null : () => _retry(item),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppColors.deepGold,
-                              padding: const EdgeInsets.symmetric(horizontal: 12),
                             ),
-                            child: busy
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : const Text('Retry'),
-                          ),
+                          ],
                         ),
                       );
                     },

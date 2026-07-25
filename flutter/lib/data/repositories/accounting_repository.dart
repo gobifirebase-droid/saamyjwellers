@@ -22,7 +22,7 @@ class AccountingRepository {
     EmailService? emailService,
     ShopSettingsRepository? shopSettingsRepository,
   })  : _db = firestore ?? FirebaseFirestore.instance,
-        _email = emailService ?? EmailService(),
+        _email = emailService ?? EmailService(shopSettingsRepository: shopSettingsRepository),
         _shopSettings = shopSettingsRepository ?? ShopSettingsRepository(firestore: firestore);
 
   final FirebaseFirestore _db;
@@ -195,7 +195,8 @@ class AccountingRepository {
     final historyDoc = _historyRef.doc(_historyDocId(dayKey, version));
 
     final settings = await _shopSettings.get();
-    final notifyEmail = settings.orderNotifyEmails.join(', ');
+    final notifyEmails = settings.orderNotifyEmails;
+    final notifyEmail = notifyEmails.join(', ');
 
     await historyDoc.set({
       'businessDate': dayKey,
@@ -222,7 +223,7 @@ class AccountingRepository {
         expectedClosing: expected,
         variance: variance,
         closedAt: now,
-        notifyEmail: notifyEmail,
+        notifyEmails: notifyEmails,
       );
       emailSent = true;
       await historyDoc.update({
@@ -231,7 +232,7 @@ class AccountingRepository {
         'emailError': FieldValue.delete(),
       });
     } catch (e) {
-      emailError = e.toString();
+      emailError = e.toString().replaceFirst('Exception: ', '');
       await historyDoc.update({'emailNotified': false, 'emailError': emailError});
     }
 

@@ -1,3 +1,5 @@
+import 'package:sammy_jewellers/data/models/soft_delete.dart';
+
 /// Who a product is targeted at. M = Men, W = Women, B = Both, K = Kids.
 enum ProductAudience {
   men('M', 'Men'),
@@ -47,6 +49,8 @@ class ProductModel {
   /// When true, hovering the catalog card keeps the cropped preview framing.
   final bool hoverLikePreview;
   final bool inStock;
+  /// Soft-delete timestamp; null = live (shown in catalog).
+  final DateTime? deletedAt;
 
   const ProductModel({
     required this.id,
@@ -68,7 +72,10 @@ class ProductModel {
     this.bannerType = ProductBannerType.normal,
     this.hoverLikePreview = false,
     this.inStock = true,
+    this.deletedAt,
   });
+
+  bool get isDeleted => SoftDelete.isDeleted(deletedAt);
 
   /// Normalizes stored values like "22ct" to "22".
   static String normalizeCarat(String? value) {
@@ -165,6 +172,8 @@ class ProductModel {
     String? bannerType,
     bool? hoverLikePreview,
     bool? inStock,
+    DateTime? deletedAt,
+    bool clearDeletedAt = false,
   }) {
     return ProductModel(
       id: id,
@@ -186,6 +195,7 @@ class ProductModel {
       bannerType: bannerType ?? this.bannerType,
       hoverLikePreview: hoverLikePreview ?? this.hoverLikePreview,
       inStock: inStock ?? this.inStock,
+      deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
     );
   }
 
@@ -209,6 +219,7 @@ class ProductModel {
       'bannerType': ProductBannerType.normalize(bannerType),
       'hoverLikePreview': hoverLikePreview,
       'inStock': inStock,
+      if (deletedAt != null) 'deletedAt': deletedAt!.toIso8601String(),
     };
   }
 
@@ -282,6 +293,7 @@ class ProductModel {
       ),
       hoverLikePreview: map['hoverLikePreview'] as bool? ?? false,
       inStock: map['inStock'] as bool? ?? true,
+      deletedAt: SoftDelete.parseDeletedAt(map['deletedAt']),
     );
   }
 }

@@ -4,6 +4,7 @@ import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
 import 'package:sammy_jewellers/data/models/enquiry_model.dart';
 import 'package:sammy_jewellers/data/repositories/enquiry_repository.dart';
+import 'package:sammy_jewellers/features/admin/widgets/admin_show_deleted_bar.dart';
 
 class AdminEnquiriesScreen extends StatefulWidget {
   const AdminEnquiriesScreen({super.key});
@@ -33,6 +34,7 @@ class _AdminEnquiriesScreenState extends State<AdminEnquiriesScreen> {
   DateTime? _fromDate;
   DateTime? _toDate;
   bool _filtersVisible = false;
+  bool _showDeleted = false;
 
   bool get _hasActiveFilters =>
       _enquiryIdQ.trim().isNotEmpty ||
@@ -172,24 +174,83 @@ class _AdminEnquiriesScreenState extends State<AdminEnquiriesScreen> {
   }
 
   Future<void> _delete(EnquiryModel enquiry) async {
+    final forever = enquiry.isDeleted || _showDeleted;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete enquiry'),
-        content: Text('Delete enquiry from ${enquiry.customerName}?'),
+        title: Text(forever ? 'Delete forever' : 'Delete enquiry'),
+        content: Text(
+          forever
+              ? 'Permanently delete enquiry from ${enquiry.customerName}? This cannot be undone.'
+              : 'Move enquiry from ${enquiry.customerName} to deleted? You can clear it later.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-            child: const Text('Delete'),
+            child: Text(forever ? 'Delete forever' : 'Delete'),
           ),
         ],
       ),
     );
     if (ok != true || !mounted) return;
     try {
-      await _repo.deleteEnquiry(enquiry.id);
+      if (forever) {
+        await _repo.permanentlyDeleteEnquiry(enquiry.id);
+      } else {
+        await _repo.deleteEnquiry(enquiry.id);
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(forever ? 'Enquiry permanently deleted' : 'Enquiry moved to deleted'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+    }
+  }
+
+  Future<void> _clearDeleted() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear all deleted'),
+        content: const Text(
+          'Permanently delete every soft-deleted enquiry? This cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Clear all'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final n = await _repo.clearDeletedEnquiries();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Permanently deleted $n enquiry(ies)')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+    }
+  }
+
+  Future<void> _restore(EnquiryModel enquiry) async {
+    try {
+      await _repo.restoreEnquiry(enquiry.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enquiry restored')),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
@@ -229,7 +290,7 @@ class _AdminEnquiriesScreenState extends State<AdminEnquiriesScreen> {
         ),
       ],
       body: StreamBuilder<List<EnquiryModel>>(
-        stream: _repo.watchAllEnquiries(),
+        stream: _repo.watchAllEnquiries(includeDeleted: _showDeleted),
         builder: (context, snap) {
           if (snap.hasError) {
             return Center(
@@ -252,6 +313,12 @@ class _AdminEnquiriesScreenState extends State<AdminEnquiriesScreen> {
 
           return Column(
             children: [
+              AdminShowDeletedBar(
+                showDeleted: _showDeleted,
+                onChanged: (v) => setState(() => _showDeleted = v),
+                onClearDeleted: _clearDeleted,
+                clearEnabled: all.isNotEmpty,
+              ),
               if (_filtersVisible)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -405,8 +472,10 @@ class _AdminEnquiriesScreenState extends State<AdminEnquiriesScreen> {
                             enquiry: e,
                             currency: currency,
                             dateFmt: dateFmt,
+                            showDeleted: _showDeleted,
                             onStatus: (status) => _setStatus(e, status),
                             onDelete: () => _delete(e),
+                            onRestore: () => _restore(e),
                             onResendEmail: () => _resendEmail(e),
                           );
                         },
@@ -425,16 +494,20 @@ class _EnquiryCard extends StatelessWidget {
     required this.enquiry,
     required this.currency,
     required this.dateFmt,
+    required this.showDeleted,
     required this.onStatus,
     required this.onDelete,
+    required this.onRestore,
     required this.onResendEmail,
   });
 
   final EnquiryModel enquiry;
   final NumberFormat currency;
   final DateFormat dateFmt;
+  final bool showDeleted;
   final ValueChanged<String> onStatus;
   final VoidCallback onDelete;
+  final VoidCallback onRestore;
   final VoidCallback onResendEmail;
 
   @override
@@ -464,13 +537,20 @@ class _EnquiryCard extends StatelessWidget {
                   tooltip: 'More',
                   onSelected: (value) {
                     if (value == 'resend') onResendEmail();
+                    if (value == 'restore') onRestore();
                     if (value == 'delete') onDelete();
                   },
                   itemBuilder: (_) => [
-                    const PopupMenuItem(value: 'resend', child: Text('Resend email to shop')),
+                    if (!showDeleted)
+                      const PopupMenuItem(value: 'resend', child: Text('Resend email to shop')),
+                    if (showDeleted)
+                      const PopupMenuItem(value: 'restore', child: Text('Restore')),
                     PopupMenuItem(
                       value: 'delete',
-                      child: Text('Delete', style: TextStyle(color: Colors.red.shade700)),
+                      child: Text(
+                        showDeleted ? 'Delete forever' : 'Delete',
+                        style: TextStyle(color: Colors.red.shade700),
+                      ),
                     ),
                   ],
                 ),
@@ -483,7 +563,6 @@ class _EnquiryCard extends StatelessWidget {
             Text('City: ${e.city.isEmpty ? '—' : e.city}'),
             Text('Products: ${e.productsLabel.isEmpty ? '—' : e.productsLabel}'),
             Text('Approx: ${currency.format(e.approxTotal)}'),
-            const SizedBox(height: 4),
             Text(
               e.emailNotified ? 'Shop email: sent' : 'Shop email: not sent',
               style: TextStyle(

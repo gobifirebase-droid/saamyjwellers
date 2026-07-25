@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:sammy_jewellers/core/firestore/firestore_paths.dart';
+import 'package:sammy_jewellers/data/models/pending_email_draft.dart';
+import 'package:sammy_jewellers/data/models/soft_delete.dart';
 import 'package:sammy_jewellers/data/models/store_order_model.dart';
 import 'package:sammy_jewellers/data/repositories/shop_settings_repository.dart';
 import 'package:sammy_jewellers/data/services/email_service.dart';
 
-/// Result of creating a store order (saved immediately; email is background).
+/// Result of creating a store order (saved immediately; email in background).
 class CreateStoreOrderResult {
   const CreateStoreOrderResult({required this.order});
 
@@ -14,8 +16,7 @@ class CreateStoreOrderResult {
 }
 
 /// Firestore access for the `store_orders` collection — offline / in-store
-/// orders taken manually by counter staff (as opposed to [FirestorePaths.orders]
-/// which are online cart checkouts).
+/// orders taken manually by counter staff.
 class StoreOrderRepository {
   StoreOrderRepository({
     FirebaseFirestore? firestore,
@@ -32,9 +33,16 @@ class StoreOrderRepository {
   CollectionReference<Map<String, dynamic>> get _orders =>
       _db.collection(FirestorePaths.storeOrders);
 
-  Stream<List<StoreOrderModel>> watchAll({int limit = 300}) {
+  Stream<List<StoreOrderModel>> watchAll({
+    int limit = 300,
+    bool includeDeleted = false,
+  }) {
     return _orders.limit(limit).snapshots().map((snap) {
-      final list = snap.docs.map((d) => StoreOrderModel.fromMap(d.id, d.data())).toList();
+      var list =
+          snap.docs.map((d) => StoreOrderModel.fromMap(d.id, d.data())).toList();
+      list = includeDeleted
+          ? list.where((e) => e.isDeleted).toList()
+          : list.where((e) => !e.isDeleted).toList();
       list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return list;
     });
@@ -46,8 +54,7 @@ class StoreOrderRepository {
     );
   }
 
-  /// Creates a new offline order and returns immediately. Shop email is sent
-  /// in the background; failures appear under Admin → Pending emails.
+  /// Creates order + pending draft; EmailJS runs in background after save.
   Future<CreateStoreOrderResult> createOrder({
     required String customerName,
     required String mobileNumber,
@@ -79,35 +86,34 @@ class StoreOrderRepository {
       createdBy: createdBy,
     );
 
+    final draft = _email.draftStoreOrderPlacedEmail(order, recipients: notifyEmails);
+
     await doc.set({
       ...order.toMap(),
       'emailNotified': false,
       'shopNotifyEmail': notifyEmail,
+      'pendingEmail': draft.toMap(),
     });
 
-    unawaited(_deliverStoreOrderEmail(order, notifyEmails));
+    unawaited(_trySendEmail(doc.id, draft));
 
-    return CreateStoreOrderResult(order: order);
+    return CreateStoreOrderResult(
+      order: order.copyWith(pendingEmail: draft),
+    );
   }
 
-  Future<void> _deliverStoreOrderEmail(
-    StoreOrderModel order,
-    List<String> notifyEmails,
-  ) async {
+  Future<void> _trySendEmail(String id, PendingEmailDraft draft) async {
     try {
-      await _email.sendStoreOrderPlacedEmail(order, notifyEmails: notifyEmails);
-      await _orders.doc(order.id).update({
+      await _email.sendPendingDraft(draft);
+      await _orders.doc(id).update({
         'emailNotified': true,
         'emailNotifiedAt': DateTime.now().toIso8601String(),
         'emailError': FieldValue.delete(),
-        'shopNotifyEmail': notifyEmails.join(', '),
       });
     } catch (e) {
-      final err = e.toString().replaceFirst('Exception: ', '');
-      await _orders.doc(order.id).update({
+      await _orders.doc(id).update({
         'emailNotified': false,
-        'emailError': err,
-        'shopNotifyEmail': notifyEmails.join(', '),
+        'emailError': e.toString().replaceFirst('Exception: ', ''),
       });
     }
   }
@@ -126,29 +132,75 @@ class StoreOrderRepository {
     });
   }
 
-  Future<void> deleteOrder(String id) async {
+  Future<void> deleteOrder(String id, {String deletedBy = ''}) async {
+    await _orders.doc(id).update(SoftDelete.markFields(deletedBy: deletedBy));
+  }
+
+  Future<void> permanentlyDeleteOrder(String id) async {
     await _orders.doc(id).delete();
+  }
+
+  Future<void> restoreOrder(String id) async {
+    await _orders.doc(id).update(SoftDelete.restoreFields());
+  }
+
+  Future<int> clearDeletedOrders() async {
+    var deleted = 0;
+    while (true) {
+      final snap = await _orders.limit(400).get();
+      final doomed = snap.docs.where((d) {
+        return SoftDelete.parseDeletedAt(d.data()['deletedAt']) != null;
+      }).toList();
+      if (doomed.isEmpty) break;
+      final batch = _db.batch();
+      for (final doc in doomed) {
+        batch.delete(doc.reference);
+        deleted++;
+      }
+      await batch.commit();
+      if (snap.docs.length < 400) break;
+    }
+    return deleted;
   }
 
   Future<void> resendEmail(StoreOrderModel order) async {
     final shop = await _shopSettings.get();
     final notifyEmails = shop.orderNotifyEmails;
+    final draft = order.pendingEmail.isEmpty
+        ? _email.draftStoreOrderPlacedEmail(order, recipients: notifyEmails)
+        : order.pendingEmail.recipients.isEmpty
+            ? PendingEmailDraft(
+                subject: order.pendingEmail.subject,
+                content: order.pendingEmail.content,
+                recipients: notifyEmails,
+              )
+            : order.pendingEmail;
+
     try {
-      await _email.sendStoreOrderPlacedEmail(order, notifyEmails: notifyEmails);
+      await _email.sendPendingDraft(draft);
       await _orders.doc(order.id).update({
         'emailNotified': true,
         'emailNotifiedAt': DateTime.now().toIso8601String(),
         'emailError': FieldValue.delete(),
-        'shopNotifyEmail': notifyEmails.join(', '),
+        'shopNotifyEmail': draft.recipientsLabel,
+        'pendingEmail': draft.toMap(),
       });
     } catch (e) {
       final err = e.toString().replaceFirst('Exception: ', '');
       await _orders.doc(order.id).update({
         'emailNotified': false,
         'emailError': err,
-        'shopNotifyEmail': notifyEmails.join(', '),
+        'shopNotifyEmail': draft.recipientsLabel,
       });
       rethrow;
     }
+  }
+
+  Future<void> markEmailDone(String id) async {
+    await _orders.doc(id).update({
+      'emailNotified': true,
+      'emailNotifiedAt': DateTime.now().toIso8601String(),
+      'emailError': FieldValue.delete(),
+    });
   }
 }

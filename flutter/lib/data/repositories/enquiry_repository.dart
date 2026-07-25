@@ -4,10 +4,12 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:sammy_jewellers/core/firestore/firestore_paths.dart';
 import 'package:sammy_jewellers/data/models/cart_item.dart';
 import 'package:sammy_jewellers/data/models/enquiry_model.dart';
+import 'package:sammy_jewellers/data/models/pending_email_draft.dart';
+import 'package:sammy_jewellers/data/models/soft_delete.dart';
 import 'package:sammy_jewellers/data/repositories/shop_settings_repository.dart';
 import 'package:sammy_jewellers/data/services/email_service.dart';
 
-/// Result of submitting an enquiry (saved immediately; email is background).
+/// Result of submitting an enquiry (saved immediately; email in background).
 class SubmitEnquiryResult {
   const SubmitEnquiryResult({required this.enquiryId});
 
@@ -31,8 +33,7 @@ class EnquiryRepository {
   CollectionReference<Map<String, dynamic>> get _enquiries =>
       _db.collection(FirestorePaths.enquiries);
 
-  /// Saves an enquiry and returns immediately. Shop email is sent in the
-  /// background; failures are stored on the document for Admin → Pending emails.
+  /// Saves enquiry + pending draft, returns immediately, then tries EmailJS.
   Future<SubmitEnquiryResult> submitInterest({
     required String customerName,
     required String mobileNumber,
@@ -63,6 +64,18 @@ class EnquiryRepository {
     final customerEmail = email.trim();
     final customerNotes = notes.trim();
 
+    final draft = _email.draftInterestEmail(
+      enquiryId: doc.id,
+      customerName: name,
+      mobile: mobile,
+      email: customerEmail,
+      city: cityValue,
+      notes: customerNotes,
+      items: items,
+      recipients: notifyEmails,
+      submittedAt: now,
+    );
+
     await doc.set({
       'customerName': name,
       'mobileNumber': mobile,
@@ -80,64 +93,40 @@ class EnquiryRepository {
       'createdAt': now.toIso8601String(),
       'emailNotified': false,
       'shopNotifyEmail': notifyEmail,
+      'pendingEmail': draft.toMap(),
     });
 
-    unawaited(
-      _deliverInterestEmail(
-        enquiryId: doc.id,
-        customerName: name,
-        mobile: mobile,
-        email: customerEmail,
-        city: cityValue,
-        notes: customerNotes,
-        items: items,
-        notifyEmails: notifyEmails,
-      ),
-    );
+    unawaited(_trySendEmail(doc.id, draft));
 
     return SubmitEnquiryResult(enquiryId: doc.id);
   }
 
-  Future<void> _deliverInterestEmail({
-    required String enquiryId,
-    required String customerName,
-    required String mobile,
-    required String email,
-    required String city,
-    required String notes,
-    required List<CartItem> items,
-    required List<String> notifyEmails,
-  }) async {
+  Future<void> _trySendEmail(String enquiryId, PendingEmailDraft draft) async {
     try {
-      await _email.sendInterestEmail(
-        enquiryId: enquiryId,
-        customerName: customerName,
-        mobile: mobile,
-        email: email,
-        city: city,
-        notes: notes,
-        items: items,
-        notifyEmails: notifyEmails,
-      );
+      await _email.sendPendingDraft(draft);
       await _enquiries.doc(enquiryId).update({
         'emailNotified': true,
         'emailNotifiedAt': DateTime.now().toIso8601String(),
         'emailError': FieldValue.delete(),
-        'shopNotifyEmail': notifyEmails.join(', '),
       });
     } catch (e) {
-      final err = e.toString().replaceFirst('Exception: ', '');
       await _enquiries.doc(enquiryId).update({
         'emailNotified': false,
-        'emailError': err,
-        'shopNotifyEmail': notifyEmails.join(', '),
+        'emailError': e.toString().replaceFirst('Exception: ', ''),
       });
     }
   }
 
-  Stream<List<EnquiryModel>> watchAllEnquiries({int limit = 200}) {
+  Stream<List<EnquiryModel>> watchAllEnquiries({
+    int limit = 200,
+    bool includeDeleted = false,
+  }) {
     return _enquiries.limit(limit).snapshots().map((snap) {
-      final list = snap.docs.map((d) => EnquiryModel.fromMap(d.id, d.data())).toList();
+      var list =
+          snap.docs.map((d) => EnquiryModel.fromMap(d.id, d.data())).toList();
+      list = includeDeleted
+          ? list.where((e) => e.isDeleted).toList()
+          : list.where((e) => !e.isDeleted).toList();
       list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return list;
     });
@@ -156,44 +145,76 @@ class EnquiryRepository {
     });
   }
 
-  Future<void> deleteEnquiry(String enquiryId) async {
+  /// Soft-delete — hides from live admin lists until permanently removed.
+  Future<void> deleteEnquiry(String enquiryId, {String deletedBy = ''}) async {
+    await _enquiries.doc(enquiryId).update(SoftDelete.markFields(deletedBy: deletedBy));
+  }
+
+  Future<void> permanentlyDeleteEnquiry(String enquiryId) async {
     await _enquiries.doc(enquiryId).delete();
+  }
+
+  Future<void> restoreEnquiry(String enquiryId) async {
+    await _enquiries.doc(enquiryId).update(SoftDelete.restoreFields());
+  }
+
+  Future<int> clearDeletedEnquiries() async {
+    var deleted = 0;
+    while (true) {
+      final snap = await _enquiries.limit(400).get();
+      final doomed = snap.docs.where((d) {
+        return SoftDelete.parseDeletedAt(d.data()['deletedAt']) != null;
+      }).toList();
+      if (doomed.isEmpty) break;
+      final batch = _db.batch();
+      for (final doc in doomed) {
+        batch.delete(doc.reference);
+        deleted++;
+      }
+      await batch.commit();
+      if (snap.docs.length < 400) break;
+    }
+    return deleted;
   }
 
   Future<void> resendEmail(EnquiryModel enquiry) async {
     final shop = await _shopSettings.get();
     final notifyEmails = shop.enquiryNotifyEmails;
+    final draft = enquiry.pendingEmail.isEmpty
+        ? _email.draftInterestEmailForEnquiry(enquiry, recipients: notifyEmails)
+        : enquiry.pendingEmail.recipients.isEmpty
+            ? PendingEmailDraft(
+                subject: enquiry.pendingEmail.subject,
+                content: enquiry.pendingEmail.content,
+                recipients: notifyEmails,
+              )
+            : enquiry.pendingEmail;
+
     try {
-      await _email.sendInterestEmailForEnquiry(enquiry, notifyEmails: notifyEmails);
+      await _email.sendPendingDraft(draft);
       await _enquiries.doc(enquiry.id).update({
         'emailNotified': true,
         'emailNotifiedAt': DateTime.now().toIso8601String(),
         'emailError': FieldValue.delete(),
-        'shopNotifyEmail': notifyEmails.join(', '),
+        'shopNotifyEmail': draft.recipientsLabel,
+        'pendingEmail': draft.toMap(),
       });
     } catch (e) {
       final err = e.toString().replaceFirst('Exception: ', '');
       await _enquiries.doc(enquiry.id).update({
         'emailNotified': false,
         'emailError': err,
-        'shopNotifyEmail': notifyEmails.join(', '),
+        'shopNotifyEmail': draft.recipientsLabel,
       });
       rethrow;
     }
   }
 
-  Future<int> clearAllEnquiries() async {
-    var deleted = 0;
-    while (true) {
-      final snap = await _enquiries.limit(400).get();
-      if (snap.docs.isEmpty) break;
-      final batch = _db.batch();
-      for (final doc in snap.docs) {
-        batch.delete(doc.reference);
-        deleted++;
-      }
-      await batch.commit();
-    }
-    return deleted;
+  Future<void> markEmailDone(String enquiryId) async {
+    await _enquiries.doc(enquiryId).update({
+      'emailNotified': true,
+      'emailNotifiedAt': DateTime.now().toIso8601String(),
+      'emailError': FieldValue.delete(),
+    });
   }
 }
