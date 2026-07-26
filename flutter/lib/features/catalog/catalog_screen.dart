@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -87,6 +88,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
   String? _audienceFilter;
   /// Digits-only product ID filter (forms SJ-######). Empty = no ID filter.
   String _productIdDigits = '';
+  /// null = all, true = buy (effective), false = enquire-only.
+  bool? _buyModeFilter;
   /// none | asc | desc | id_asc | id_desc
   String _weightSort = 'none';
   static const int _batchSize = 16;
@@ -246,11 +249,15 @@ class _CatalogScreenState extends State<CatalogScreen> {
     }
   }
 
-  List<ProductModel> _applyFilters(List<ProductModel> products) {
+  List<ProductModel> _applyFilters(
+    List<ProductModel> products, {
+    required ShopSettings shop,
+  }) {
     final bannerFilter = _bannerTypeFilter;
     final sheetBanner = _catalogBannerFilter;
     final audienceFilter = _audienceFilter;
     final weightPreset = _weightPreset;
+    final buyMode = _buyModeFilter;
     final idCode = SoftDelete.productCodeFromDigits(_productIdDigits);
     return products.where((p) {
       // Home catalog: all products. Banner tap: only matching banner type.
@@ -267,17 +274,28 @@ class _CatalogScreenState extends State<CatalogScreen> {
           p.displayProductId.toUpperCase() == idCode ||
           p.productCode.toUpperCase() == idCode;
       if (!bannerOk) return false;
+      if (buyMode != null && shop.allowsBuyFor(p) != buyMode) {
+        return false;
+      }
       // In banner mode, skip category/weight — show collection only.
       if (bannerFilter != null) return idOk;
       return catOk && weightOk && sheetBannerOk && audienceOk && idOk;
     }).toList();
   }
 
-  /// Order products for display: weight / product-ID sort when set, else shuffle.
-  List<ProductModel> _orderForDisplay(List<ProductModel> filtered) {
+  /// Order products for display: Buy first, then Enquire.
+  /// Within each group: weight / product-ID sort when set, else shuffle.
+  List<ProductModel> _orderForDisplay(
+    List<ProductModel> filtered, {
+    required ShopSettings shop,
+  }) {
+    int buyRank(ProductModel p) => shop.allowsBuyFor(p) ? 0 : 1;
+
     if (_weightSort == 'asc' || _weightSort == 'desc') {
       final next = List<ProductModel>.from(filtered);
       next.sort((a, b) {
+        final byBuy = buyRank(a).compareTo(buyRank(b));
+        if (byBuy != 0) return byBuy;
         final cmp = a.weightGrams.compareTo(b.weightGrams);
         return _weightSort == 'asc' ? cmp : -cmp;
       });
@@ -288,6 +306,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
     if (_weightSort == 'id_asc' || _weightSort == 'id_desc') {
       final next = List<ProductModel>.from(filtered);
       next.sort((a, b) {
+        final byBuy = buyRank(a).compareTo(buyRank(b));
+        if (byBuy != 0) return byBuy;
         final cmp = a.displayProductId
             .toUpperCase()
             .compareTo(b.displayProductId.toUpperCase());
@@ -305,18 +325,29 @@ class _CatalogScreenState extends State<CatalogScreen> {
       _audienceFilter ?? '',
       _weightPreset ?? '',
       _productIdDigits,
-      ...filtered.map((p) => p.id),
+      '$_buyModeFilter',
+      '${shop.onlineMode}',
+      '${shop.allowProductBuyOverride}',
+      ...filtered.map((p) => '${p.id}:${p.allowBuyWhenOffline}'),
     ].join('|');
     if (_shuffleKey == key && _shuffledCache.length == filtered.length) {
       final byId = {for (final p in filtered) p.id: p};
       final remapped = [
         for (final old in _shuffledCache) byId[old.id] ?? old,
       ];
-      _shuffledCache = remapped;
-      return remapped;
+      // Preserve cached shuffle within groups; keep Buy block first.
+      final buy = remapped.where(shop.allowsBuyFor).toList();
+      final enquire = remapped.where((p) => !shop.allowsBuyFor(p)).toList();
+      final next = [...buy, ...enquire];
+      _shuffledCache = next;
+      return next;
     }
     _shuffleKey = key;
-    final next = List<ProductModel>.from(filtered)..shuffle(_shuffleRandom);
+    final buy = filtered.where(shop.allowsBuyFor).toList()
+      ..shuffle(_shuffleRandom);
+    final enquire = filtered.where((p) => !shop.allowsBuyFor(p)).toList()
+      ..shuffle(_shuffleRandom);
+    final next = [...buy, ...enquire];
     _shuffledCache = next;
     return next;
   }
@@ -338,6 +369,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       _audienceFilter = null;
       _weightPreset = null;
       _productIdDigits = '';
+      _buyModeFilter = null;
       _weightSort = 'none';
       _resetVisible();
     });
@@ -347,7 +379,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
       _catalogBannerFilter != null ||
       _audienceFilter != null ||
       _weightPreset != null ||
-      _productIdDigits.trim().isNotEmpty;
+      _productIdDigits.trim().isNotEmpty ||
+      _buyModeFilter != null;
 
   bool get _hasActiveSort => _weightSort != 'none';
 
@@ -358,6 +391,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       initialBannerType: _catalogBannerFilter,
       initialAudience: _audienceFilter,
       initialProductIdDigits: _productIdDigits,
+      initialBuyMode: _buyModeFilter,
       onWeightPresetChanged: (v) {
         setState(() {
           _weightPreset = v;
@@ -382,12 +416,19 @@ class _CatalogScreenState extends State<CatalogScreen> {
           _resetVisible();
         });
       },
+      onBuyModeChanged: (v) {
+        setState(() {
+          _buyModeFilter = v;
+          _resetVisible();
+        });
+      },
       onReset: () {
         setState(() {
           _weightPreset = null;
           _catalogBannerFilter = null;
           _audienceFilter = null;
           _productIdDigits = '';
+          _buyModeFilter = null;
           _resetVisible();
         });
       },
@@ -428,9 +469,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   Widget build(BuildContext context) {
     final user = context.select<AuthController, UserModel?>((a) => a.user);
+    final isStaff = context.select<AuthController, bool>((a) => a.canAccessAdmin);
     final shouldShowAdminShell =
         context.select<AuthController, bool>((a) => a.shouldShowAdminShell);
-    final isAdmin = context.select<AuthController, bool>((a) => a.isAdmin);
     final cartCount = context.select<CartController, int>((c) => c.itemCount);
 
     // Only the topmost (currently visible) CatalogScreen should redirect.
@@ -483,7 +524,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                 children: [
                   CatalogHeaderBar(
                     cartCount: cartCount,
-                    isAdmin: isAdmin,
+                    isAdmin: isStaff,
                     isSignedIn: user != null,
                     userName: user?.name,
                     onHome: _goHome,
@@ -507,7 +548,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
             child: StreamBuilder<ShopSettings>(
               stream: _shopSettingsStream,
               builder: (context, shopSnap) {
-                final onlineMode = shopSnap.data?.onlineMode ?? true;
+                final shop = shopSnap.data ?? ShopSettings.defaults();
                 return StreamBuilder<CatalogDisplaySettings>(
                   stream: _catalogDisplayStream,
                   builder: (context, displaySnap) {
@@ -533,8 +574,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
                             }
 
                             final all = snap.data ?? [];
-                            final filtered =
-                                _orderForDisplay(_applyFilters(all));
+                            final filtered = _orderForDisplay(
+                              _applyFilters(all, shop: shop),
+                              shop: shop,
+                            );
                             _filteredLen = filtered.length;
                             final visibleItems = _visibleSlice(filtered);
                             final hasMore =
@@ -626,7 +669,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                                               p.category),
                                                     ));
                                             final extraChrome =
-                                                isAdmin ? 2 : 0;
+                                                isStaff ? 2 : 0;
                                             final aspect =
                                                 display.catalogAspectRatio(
                                               tallCategory: tallCategory,
@@ -648,18 +691,23 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                                 (context, index) {
                                                   final product =
                                                       visibleItems[index];
+                                                  final canBuy =
+                                                      shop.allowsBuyFor(product);
                                                   return ProductCard(
                                                     key: ValueKey(
                                                       '${product.id}|${product.description}|'
                                                       '${product.price}|${product.weightGrams}|'
                                                       '${product.imageUrl.length}|'
                                                       '${product.fullImageUrl.length}|'
-                                                      '${onlineMode ? 'on' : 'off'}',
+                                                      '${canBuy ? 'buy' : 'enq'}|'
+                                                      '${shop.onlineMode}|'
+                                                      '${shop.allowProductBuyOverride}|'
+                                                      '${product.allowBuyWhenOffline}',
                                                     ),
                                                     product: product,
                                                     rates: rates,
                                                     display: display,
-                                                    onlineMode: onlineMode,
+                                                    onlineMode: canBuy,
                                                     onAdd: () =>
                                                         _addToCart(product),
                                                     onBuy: () =>
@@ -667,13 +715,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                                     onEnquire: () =>
                                                         _enquireProduct(
                                                             product),
-                                                    showEdit: isAdmin,
-                                                    showDelete: isAdmin,
-                                                    onEdit: isAdmin
+                                                    showEdit: isStaff,
+                                                    showDelete: isStaff,
+                                                    onEdit: isStaff
                                                         ? () => _editProduct(
                                                             product)
                                                         : null,
-                                                    onDelete: isAdmin
+                                                    onDelete: isStaff
                                                         ? () => _deleteProduct(
                                                             product)
                                                         : null,

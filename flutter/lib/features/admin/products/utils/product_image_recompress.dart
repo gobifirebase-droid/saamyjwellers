@@ -208,7 +208,11 @@ class ProductImageRecompressService {
       imageUrl: nextCatalog ?? product.imageUrl,
       fullImageUrl: nextFull ?? product.fullImageUrl,
     );
-    await _products.updateProduct(updated);
+    await _products.updateProduct(
+      updated,
+      includeCatalogImage: nextCatalog != null,
+      includeFullImage: nextFull != null,
+    );
 
     final afterChars = (nextCatalog?.length ?? 0) +
         ((nextFull != null && nextFull != nextCatalog) ? nextFull.length : 0);

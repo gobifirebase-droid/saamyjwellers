@@ -26,6 +26,7 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
   bool _loading = true;
   bool _saving = false;
   bool _onlineMode = true;
+  bool _allowProductBuyOverride = false;
   bool _obscurePrivateKey = true;
 
   @override
@@ -53,6 +54,7 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
       if (!mounted) return;
       setState(() {
         _onlineMode = s.onlineMode;
+        _allowProductBuyOverride = s.allowProductBuyOverride;
         _enquiryEmailCtrl.text = s.enquiryNotifyEmail;
         _orderEmailCtrl.text = s.orderNotifyEmail;
         _contactEmailCtrl.text = s.storeContactEmail;
@@ -110,6 +112,7 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
       await _repo.save(
         ShopSettings(
           onlineMode: _onlineMode,
+          allowProductBuyOverride: _allowProductBuyOverride,
           enquiryNotifyEmail: _enquiryEmailCtrl.text,
           orderNotifyEmail: _orderEmailCtrl.text,
           storeContactEmail: contact,
@@ -161,20 +164,60 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(16),
-                    child: SwitchListTile.adaptive(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'Accept online orders',
-                        style: TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      subtitle: Text(
-                        _onlineMode
-                            ? 'ON — customers can Add / Buy / place orders'
-                            : 'OFF — product cards show Enquire only',
-                      ),
-                      value: _onlineMode,
-                      activeThumbColor: AppColors.deepGold,
-                      onChanged: _saving ? null : (v) => setState(() => _onlineMode = v),
+                    child: Column(
+                      children: [
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Accept online orders',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          subtitle: Text(
+                            _onlineMode
+                                ? 'ON — store default is Buy for every product'
+                                : 'OFF — store default is Enquire for every product',
+                          ),
+                          value: _onlineMode,
+                          activeThumbColor: AppColors.deepGold,
+                          onChanged: _saving
+                              ? null
+                              : (v) => setState(() => _onlineMode = v),
+                        ),
+                        const Divider(height: 20),
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Apply product Buy / Enquire override',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          subtitle: Text(
+                            _allowProductBuyOverride
+                                ? 'ON — catalog uses each product’s Buy / Enquire flag '
+                                    '(even while the store is online)'
+                                : (_onlineMode
+                                    ? 'OFF — all products Buy; product Enquire flags are ignored'
+                                    : 'OFF — all products Enquire; product Buy flags are ignored'),
+                          ),
+                          value: _allowProductBuyOverride,
+                          activeThumbColor: AppColors.deepGold,
+                          onChanged: _saving
+                              ? null
+                              : (v) => setState(() => _allowProductBuyOverride = v),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _onlineMode
+                              ? 'To force some items to Enquire while the store is online: '
+                                  'turn override ON, then set those products to Enquire in Admin Products.'
+                              : 'To allow some items to Buy while the store is offline: '
+                                  'turn override ON, then mark those products Buy in Admin Products.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.35,
+                            color: Colors.black.withValues(alpha: 0.55),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -333,9 +376,12 @@ class _AdminShopSettingsScreenState extends State<AdminShopSettingsScreen> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  _onlineMode
-                      ? 'Customers can place orders from the cart. Order emails go to the order notify list above.'
-                      : 'Customers see only Enquire on product cards. Enquiry emails go to the enquiry notify list above.',
+                  _allowProductBuyOverride
+                      ? 'Product override is ON — each product’s Buy / Enquire flag controls the catalog '
+                          '(works while the store is online or offline).'
+                      : (_onlineMode
+                          ? 'Store is online — all products Buy unless you turn product override ON.'
+                          : 'Store is offline — all products Enquire unless you turn product override ON.'),
                   style: const TextStyle(color: Colors.black54, height: 1.4),
                 ),
               ],

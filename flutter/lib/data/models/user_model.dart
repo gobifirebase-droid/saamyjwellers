@@ -1,3 +1,38 @@
+/// App account role. Stored as `role` on the user document; legacy `isAdmin`
+/// bool is still written/read for backward compatibility.
+enum UserRole {
+  admin('admin', 'Admin'),
+  sales('sales', 'Sales'),
+  user('user', 'User');
+
+  const UserRole(this.code, this.label);
+  final String code;
+  final String label;
+
+  bool get canAccessAdmin => this == admin || this == sales;
+  bool get canManageUsers => this == admin;
+  bool get canViewAccounting => this == admin;
+  bool get isFullAdmin => this == admin;
+
+  static UserRole fromCode(String? raw) {
+    final key = (raw ?? '').trim().toLowerCase();
+    return UserRole.values.firstWhere(
+      (e) => e.code == key || e.name == key,
+      orElse: () => UserRole.user,
+    );
+  }
+
+  /// Resolve role from Firestore map (prefers `role`, falls back to `isAdmin`).
+  static UserRole fromMap(Map<String, dynamic> map) {
+    final roleRaw = (map['role'] as String?)?.trim();
+    if (roleRaw != null && roleRaw.isNotEmpty) {
+      return fromCode(roleRaw);
+    }
+    final legacyAdmin = map['isAdmin'] as bool? ?? false;
+    return legacyAdmin ? UserRole.admin : UserRole.user;
+  }
+}
+
 /// A customer or admin account. Passwords are always stored as a salted
 /// PBKDF2 hash — see `PasswordHasher` — never in plaintext.
 class UserModel {
@@ -11,7 +46,7 @@ class UserModel {
   final String passwordAlgo;
   final String dob;
   final String contact;
-  final bool isAdmin;
+  final UserRole role;
   final DateTime createdAt;
 
   const UserModel({
@@ -23,11 +58,18 @@ class UserModel {
     this.passwordAlgo = '',
     required this.dob,
     required this.contact,
-    this.isAdmin = false,
+    this.role = UserRole.user,
     required this.createdAt,
   });
 
-  String get roleLabel => isAdmin ? 'Admin' : 'User';
+  /// Legacy helper — true only for full admin (not sales).
+  bool get isAdmin => role == UserRole.admin;
+
+  bool get canAccessAdmin => role.canAccessAdmin;
+  bool get canManageUsers => role.canManageUsers;
+  bool get canViewAccounting => role.canViewAccounting;
+
+  String get roleLabel => role.label;
 
   /// Never includes the plaintext password.
   Map<String, dynamic> toMap() {
@@ -39,7 +81,9 @@ class UserModel {
       'passwordAlgo': passwordAlgo,
       'dob': dob,
       'contact': contact,
-      'isAdmin': isAdmin,
+      'role': role.code,
+      // Keep legacy flag in sync for older clients / queries.
+      'isAdmin': role == UserRole.admin,
       'createdAt': createdAt.toIso8601String(),
     };
   }
@@ -54,13 +98,14 @@ class UserModel {
       passwordAlgo: map['passwordAlgo'] as String? ?? '',
       dob: map['dob'] as String? ?? '',
       contact: map['contact'] as String? ?? '',
-      isAdmin: map['isAdmin'] as bool? ?? false,
+      role: UserRole.fromMap(map),
       createdAt:
           DateTime.tryParse(map['createdAt'] as String? ?? '') ?? DateTime.now(),
     );
   }
 
   UserModel copyWith({
+    UserRole? role,
     bool? isAdmin,
     String? name,
     String? passwordHash,
@@ -69,6 +114,10 @@ class UserModel {
     String? contact,
     String? dob,
   }) {
+    var nextRole = role ?? this.role;
+    if (isAdmin != null) {
+      nextRole = isAdmin ? UserRole.admin : UserRole.user;
+    }
     return UserModel(
       id: id,
       name: name ?? this.name,
@@ -78,7 +127,7 @@ class UserModel {
       passwordAlgo: passwordAlgo ?? this.passwordAlgo,
       dob: dob ?? this.dob,
       contact: contact ?? this.contact,
-      isAdmin: isAdmin ?? this.isAdmin,
+      role: nextRole,
       createdAt: createdAt,
     );
   }

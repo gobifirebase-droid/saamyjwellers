@@ -6,18 +6,20 @@ import 'package:sammy_jewellers/data/models/product_model.dart';
 import 'package:sammy_jewellers/data/models/soft_delete.dart';
 import 'package:sammy_jewellers/features/catalog/catalog_filters.dart';
 
-/// Opens the weight / audience / banner-type / product-ID filter sheet used by
-/// the catalog's "Filter" button.
+/// Opens the weight / audience / banner-type / product-ID / buy-mode filter
+/// sheet used by the catalog's "Filter" button.
 Future<void> showCatalogFiltersSheet({
   required BuildContext context,
   required String? initialWeightPreset,
   required String? initialBannerType,
   required String? initialAudience,
   required String initialProductIdDigits,
+  required bool? initialBuyMode,
   required ValueChanged<String?> onWeightPresetChanged,
   required ValueChanged<String?> onBannerTypeChanged,
   required ValueChanged<String?> onAudienceChanged,
   required ValueChanged<String> onProductIdDigitsChanged,
+  required ValueChanged<bool?> onBuyModeChanged,
   required VoidCallback onReset,
 }) {
   return showModalBottomSheet<void>(
@@ -30,10 +32,12 @@ Future<void> showCatalogFiltersSheet({
         initialBannerType: initialBannerType,
         initialAudience: initialAudience,
         initialProductIdDigits: initialProductIdDigits,
+        initialBuyMode: initialBuyMode,
         onWeightPresetChanged: onWeightPresetChanged,
         onBannerTypeChanged: onBannerTypeChanged,
         onAudienceChanged: onAudienceChanged,
         onProductIdDigitsChanged: onProductIdDigitsChanged,
+        onBuyModeChanged: onBuyModeChanged,
         onReset: onReset,
       );
     },
@@ -46,10 +50,12 @@ class _CatalogFiltersSheet extends StatefulWidget {
     required this.initialBannerType,
     required this.initialAudience,
     required this.initialProductIdDigits,
+    required this.initialBuyMode,
     required this.onWeightPresetChanged,
     required this.onBannerTypeChanged,
     required this.onAudienceChanged,
     required this.onProductIdDigitsChanged,
+    required this.onBuyModeChanged,
     required this.onReset,
   });
 
@@ -57,10 +63,12 @@ class _CatalogFiltersSheet extends StatefulWidget {
   final String? initialBannerType;
   final String? initialAudience;
   final String initialProductIdDigits;
+  final bool? initialBuyMode;
   final ValueChanged<String?> onWeightPresetChanged;
   final ValueChanged<String?> onBannerTypeChanged;
   final ValueChanged<String?> onAudienceChanged;
   final ValueChanged<String> onProductIdDigitsChanged;
+  final ValueChanged<bool?> onBuyModeChanged;
   final VoidCallback onReset;
 
   @override
@@ -71,6 +79,7 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
   late String? _weightPreset;
   late String? _bannerType;
   late String? _audience;
+  late bool? _buyMode;
   late final TextEditingController _productIdCtrl;
 
   @override
@@ -79,6 +88,7 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
     _weightPreset = widget.initialWeightPreset;
     _bannerType = widget.initialBannerType;
     _audience = widget.initialAudience;
+    _buyMode = widget.initialBuyMode;
     _productIdCtrl = TextEditingController(text: widget.initialProductIdDigits);
   }
 
@@ -93,9 +103,11 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
       _weightPreset = null;
       _bannerType = null;
       _audience = null;
+      _buyMode = null;
       _productIdCtrl.clear();
     });
     widget.onProductIdDigitsChanged('');
+    widget.onBuyModeChanged(null);
     widget.onReset();
   }
 
@@ -209,6 +221,50 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
                     setState(() {});
                     widget.onProductIdDigitsChanged(v);
                   },
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Buy / Enquire',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Based on Store control + product Buy / Enquire flag (when override is ON).',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Colors.black.withValues(alpha: 0.5),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _filterChip(
+                      label: 'All',
+                      selected: _buyMode == null,
+                      onTap: () {
+                        setState(() => _buyMode = null);
+                        widget.onBuyModeChanged(null);
+                      },
+                    ),
+                    _filterChip(
+                      label: 'Buy',
+                      selected: _buyMode == true,
+                      onTap: () {
+                        setState(() => _buyMode = true);
+                        widget.onBuyModeChanged(true);
+                      },
+                    ),
+                    _filterChip(
+                      label: 'Enquire',
+                      selected: _buyMode == false,
+                      onTap: () {
+                        setState(() => _buyMode = false);
+                        widget.onBuyModeChanged(false);
+                      },
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 14),
                 const Text(

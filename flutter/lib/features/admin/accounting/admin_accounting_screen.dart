@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
 import 'package:sammy_jewellers/data/models/accounting_models.dart';
 import 'package:sammy_jewellers/data/repositories/accounting_repository.dart';
 import 'package:sammy_jewellers/features/admin/accounting/admin_accounting_history_screen.dart';
+import 'package:sammy_jewellers/state/auth_controller.dart';
 
 class AdminAccountingScreen extends StatefulWidget {
   const AdminAccountingScreen({super.key});
@@ -157,6 +159,36 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
 
   @override
   Widget build(BuildContext context) {
+    final canView = context.watch<AuthController>().canViewAccounting;
+    if (!canView) {
+      return AdminPageScaffold(
+        title: 'Accounting',
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.lock_outline, size: 40, color: AppColors.gold.withValues(alpha: 0.8)),
+                const SizedBox(height: 12),
+                const Text(
+                  'Accounting is only available to Admin.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  style: FilledButton.styleFrom(backgroundColor: AppColors.deepGold),
+                  child: const Text('Go back'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return AdminPageScaffold(
       title: 'Accounting',
       actions: [
@@ -191,136 +223,151 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
 
           return LayoutBuilder(
             builder: (context, constraints) {
-              final shortHeight = constraints.maxHeight < 420;
-              final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
-              final compactChrome = shortHeight || landscape;
+              final landscape =
+                  MediaQuery.orientationOf(context) == Orientation.landscape;
 
-              final header = Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              // Compact summary always — keep opening balance on-screen (no
+              // height-capped scroll that hides it under the stale-session banner).
+              final openingRow = Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  if (!isToday)
-                    Container(
-                      margin: EdgeInsets.only(bottom: compactChrome ? 4 : 8),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.orange.shade50,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.orange.shade200),
-                      ),
-                      child: Text(
-                        'Session: $dayLabel — close before starting today.',
-                        style: TextStyle(fontSize: 11, color: Colors.orange.shade900),
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      controller: _openingCtrl,
+                      keyboardType: TextInputType.number,
+                      style: const TextStyle(fontSize: 13),
+                      decoration: InputDecoration(
+                        labelText: day.openingBalance > 0
+                            ? 'Opening (${_currency.format(day.openingBalance)})'
+                            : 'Opening balance',
+                        labelStyle: const TextStyle(fontSize: 12),
+                        hintText: 'Enter opening ₹',
+                        isDense: true,
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide(
+                            color: AppColors.gold.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide(
+                            color: AppColors.gold.withValues(alpha: 0.35),
+                          ),
+                        ),
                       ),
                     ),
-                  _AccountingDateTimeHeader(compact: compactChrome),
-                  SizedBox(height: compactChrome ? 4 : 8),
-                  _SummaryCard(
-                    currency: _currency,
-                    opening: day.openingBalance,
-                    totalSales: day.totalSales,
-                    totalExpenses: day.totalExpenses,
-                    expectedClosing: day.expectedClosing,
-                    compact: true,
                   ),
-                  SizedBox(height: compactChrome ? 4 : 8),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: TextField(
-                          controller: _openingCtrl,
-                          keyboardType: TextInputType.number,
-                          style: const TextStyle(fontSize: 13),
-                          decoration: InputDecoration(
-                            labelText: 'Opening ₹',
-                            labelStyle: const TextStyle(fontSize: 12),
-                            hintText: day.openingBalance > 0
-                                ? _currency.format(day.openingBalance)
-                                : '0',
-                            isDense: true,
-                            filled: true,
-                            fillColor: Colors.white,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                          ),
-                        ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _saveOpening,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.deepGold,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
                       ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: _saveOpening,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.deepGold,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          minimumSize: const Size(0, 36),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        child: const Text('Save', style: TextStyle(fontSize: 13)),
+                      minimumSize: const Size(0, 36),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
                       ),
-                      if (day.openingBalance > 0) ...[
-                        const SizedBox(width: 8),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'Saved: ${_currency.format(day.openingBalance)}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: AppColors.deepGold,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  SizedBox(height: compactChrome ? 6 : 10),
-                  Material(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(10),
-                    child: TabBar(
-                      controller: _tabController,
-                      labelColor: AppColors.deepGold,
-                      unselectedLabelColor: Colors.black54,
-                      indicatorColor: AppColors.deepGold,
-                      indicatorWeight: 3,
-                      labelStyle: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
-                      ),
-                      tabs: [
-                        Tab(text: 'Sales (${day.sales.length})'),
-                        Tab(text: 'Expenses (${day.expenses.length})'),
-                      ],
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text(
+                      'Save',
+                      style: TextStyle(fontSize: 13),
                     ),
                   ),
                 ],
               );
 
+              final tabs = DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppColors.gold.withValues(alpha: 0.28),
+                  ),
+                ),
+                child: TabBar(
+                  controller: _tabController,
+                  labelColor: AppColors.charcoal,
+                  unselectedLabelColor: Colors.black45,
+                  indicatorSize: TabBarIndicatorSize.tab,
+                  indicator: BoxDecoration(
+                    color: AppColors.champagne,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: AppColors.gold.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  dividerColor: Colors.transparent,
+                  labelStyle: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13,
+                  ),
+                  tabs: [
+                    Tab(
+                      height: 36,
+                      text: 'Sales (${day.sales.length})',
+                    ),
+                    Tab(
+                      height: 36,
+                      text: 'Expenses (${day.expenses.length})',
+                    ),
+                  ],
+                ),
+              );
+
               return Padding(
-                padding: EdgeInsets.fromLTRB(12, compactChrome ? 4 : 8, 12, 0),
+                padding: EdgeInsets.fromLTRB(12, landscape ? 4 : 6, 12, 0),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (compactChrome)
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: constraints.maxHeight * 0.48,
+                    if (!isToday)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
                         ),
-                        child: SingleChildScrollView(child: header),
-                      )
-                    else
-                      header,
-                    SizedBox(height: compactChrome ? 4 : 6),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.orange.shade200),
+                        ),
+                        child: Text(
+                          'Session: $dayLabel — close before starting today.',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Colors.orange.shade900,
+                          ),
+                        ),
+                      ),
+                    _AccountingDateTimeHeader(compact: true),
+                    const SizedBox(height: 4),
+                    _SummaryCard(
+                      currency: _currency,
+                      opening: day.openingBalance,
+                      totalSales: day.totalSales,
+                      totalExpenses: day.totalExpenses,
+                      expectedClosing: day.expectedClosing,
+                      compact: true,
+                    ),
+                    const SizedBox(height: 4),
+                    openingRow,
+                    const SizedBox(height: 4),
+                    tabs,
+                    const SizedBox(height: 4),
                     Expanded(
                       child: TabBarView(
                         controller: _tabController,
@@ -529,12 +576,20 @@ class _SalesTab extends StatelessWidget {
       children: [
         Align(
           alignment: Alignment.centerRight,
-          child: TextButton.icon(
+          child: FilledButton.tonalIcon(
             onPressed: onAdd,
             icon: const Icon(Icons.add, size: 18),
             label: const Text('Add sale'),
+            style: FilledButton.styleFrom(
+              foregroundColor: AppColors.deepGold,
+              backgroundColor: AppColors.champagne,
+              visualDensity: VisualDensity.compact,
+              minimumSize: const Size(0, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
           ),
         ),
+        const SizedBox(height: 4),
         Expanded(
           child: sales.isEmpty
               ? const _EmptyHint(text: 'No sales recorded today')
@@ -576,12 +631,20 @@ class _ExpensesTab extends StatelessWidget {
       children: [
         Align(
           alignment: Alignment.centerRight,
-          child: TextButton.icon(
+          child: FilledButton.tonalIcon(
             onPressed: onAdd,
             icon: const Icon(Icons.add, size: 18),
             label: const Text('Add expense'),
+            style: FilledButton.styleFrom(
+              foregroundColor: Colors.red.shade800,
+              backgroundColor: Colors.red.shade50,
+              visualDensity: VisualDensity.compact,
+              minimumSize: const Size(0, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
           ),
         ),
+        const SizedBox(height: 4),
         Expanded(
           child: expenses.isEmpty
               ? const _EmptyHint(text: 'No expenses recorded today')
@@ -618,106 +681,126 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (compact) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(colors: [Color(0xFF7A6210), AppColors.deepGold, AppColors.richGold]),
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: [
-            BoxShadow(color: AppColors.gold.withValues(alpha: 0.22), blurRadius: 8, offset: const Offset(0, 2)),
-          ],
-        ),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                Expanded(child: _SummaryRow(label: 'Opening', value: currency.format(opening), compact: true)),
-                Expanded(
-                  child: _SummaryRow(label: 'Sales', value: '+ ${currency.format(totalSales)}', compact: true),
-                ),
-              ],
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: _SummaryRow(label: 'Expenses', value: '− ${currency.format(totalExpenses)}', compact: true),
-                ),
-                Expanded(
-                  child: _SummaryRow(
-                    label: 'Expected',
-                    value: currency.format(expectedClosing),
-                    bold: true,
-                    compact: true,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
+    final tiles = [
+      _MetricTile(
+        label: 'Opening',
+        value: currency.format(opening),
+        compact: compact,
+      ),
+      _MetricTile(
+        label: 'Sales',
+        value: '+ ${currency.format(totalSales)}',
+        valueColor: const Color(0xFF1B7A3D),
+        compact: compact,
+      ),
+      _MetricTile(
+        label: 'Expenses',
+        value: '− ${currency.format(totalExpenses)}',
+        valueColor: Colors.red.shade700,
+        compact: compact,
+      ),
+      _MetricTile(
+        label: 'Expected',
+        value: currency.format(expectedClosing),
+        emphasize: true,
+        compact: compact,
+      ),
+    ];
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(compact ? 8 : 12),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [Color(0xFF7A6210), AppColors.deepGold, AppColors.richGold]),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(color: AppColors.gold.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 4)),
-        ],
+        color: AppColors.ivory,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.gold.withValues(alpha: 0.32)),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _SummaryRow(label: 'Opening', value: currency.format(opening)),
-          _SummaryRow(label: 'Sales', value: '+ ${currency.format(totalSales)}'),
-          _SummaryRow(label: 'Expenses', value: '− ${currency.format(totalExpenses)}'),
-          const Divider(color: Colors.white38, height: 20),
-          _SummaryRow(label: 'Expected closing', value: currency.format(expectedClosing), bold: true),
-          const SizedBox(height: 4),
-          Text(
-            'Opening + Sales − Expenses',
-            style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.75)),
+          Row(
+            children: [
+              Expanded(child: tiles[0]),
+              SizedBox(width: compact ? 6 : 8),
+              Expanded(child: tiles[1]),
+            ],
           ),
+          SizedBox(height: compact ? 6 : 8),
+          Row(
+            children: [
+              Expanded(child: tiles[2]),
+              SizedBox(width: compact ? 6 : 8),
+              Expanded(child: tiles[3]),
+            ],
+          ),
+          if (!compact) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Opening + Sales − Expenses',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                color: Colors.black.withValues(alpha: 0.45),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-class _SummaryRow extends StatelessWidget {
-  const _SummaryRow({required this.label, required this.value, this.bold = false, this.compact = false});
+class _MetricTile extends StatelessWidget {
+  const _MetricTile({
+    required this.label,
+    required this.value,
+    this.valueColor,
+    this.emphasize = false,
+    this.compact = false,
+  });
 
   final String label;
   final String value;
-  final bool bold;
+  final Color? valueColor;
+  final bool emphasize;
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: compact ? 2 : 3),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 8 : 10,
+        vertical: compact ? 8 : 10,
+      ),
+      decoration: BoxDecoration(
+        color: emphasize ? AppColors.champagne : Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: emphasize
+              ? AppColors.gold.withValues(alpha: 0.55)
+              : AppColors.gold.withValues(alpha: 0.22),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            label,
+            label.toUpperCase(),
             style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.9),
-              fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-              fontSize: compact ? 11 : null,
+              fontSize: compact ? 9 : 10,
+              letterSpacing: 0.4,
+              fontWeight: FontWeight.w700,
+              color: Colors.black.withValues(alpha: 0.45),
             ),
           ),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
-                fontSize: compact ? (bold ? 13 : 11) : (bold ? 18 : 14),
-              ),
+          SizedBox(height: compact ? 2 : 4),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: compact ? 13 : 15,
+              fontWeight: emphasize ? FontWeight.w900 : FontWeight.w800,
+              color: valueColor ?? AppColors.charcoal,
             ),
           ),
         ],
@@ -733,15 +816,22 @@ class _EmptyHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.gold.withValues(alpha: 0.35)),
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.inbox_outlined, size: 36, color: AppColors.gold.withValues(alpha: 0.7)),
+            const SizedBox(height: 10),
+            Text(
+              text,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.black54, fontSize: 13, height: 1.35),
+            ),
+          ],
+        ),
       ),
-      child: Text(text, style: const TextStyle(color: Colors.black54, fontSize: 13)),
     );
   }
 }
@@ -756,17 +846,30 @@ class _SaleTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return Container(
       margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.gold.withValues(alpha: 0.22)),
+      ),
       child: ListTile(
-        title: Text(sale.customerName, style: const TextStyle(fontWeight: FontWeight.w700)),
-        subtitle: Text('${sale.productName} · ${sale.weightGrams.toStringAsFixed(2)} g'),
+        contentPadding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+        leading: CircleAvatar(
+          backgroundColor: AppColors.champagne,
+          child: const Icon(Icons.shopping_bag_outlined, color: AppColors.deepGold, size: 20),
+        ),
+        title: Text(sale.customerName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+        subtitle: Text(
+          '${sale.productName} · ${sale.weightGrams.toStringAsFixed(2)} g',
+          style: const TextStyle(fontSize: 12, color: Colors.black54),
+        ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               currency.format(sale.amount),
-              style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.deepGold),
+              style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.deepGold, fontSize: 13),
             ),
             IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined, size: 20), onPressed: onEdit),
             IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline, size: 20), onPressed: onDelete),
@@ -786,16 +889,26 @@ class _ExpenseTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return Container(
       margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.gold.withValues(alpha: 0.22)),
+      ),
       child: ListTile(
-        title: Text(expense.description, style: const TextStyle(fontWeight: FontWeight.w700)),
+        contentPadding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+        leading: CircleAvatar(
+          backgroundColor: Colors.red.shade50,
+          child: Icon(Icons.payments_outlined, color: Colors.red.shade700, size: 20),
+        ),
+        title: Text(expense.description, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               currency.format(expense.amount),
-              style: TextStyle(fontWeight: FontWeight.w800, color: Colors.red.shade700),
+              style: TextStyle(fontWeight: FontWeight.w800, color: Colors.red.shade700, fontSize: 13),
             ),
             IconButton(icon: const Icon(Icons.delete_outline, size: 20), onPressed: onDelete),
           ],

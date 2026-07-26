@@ -12,9 +12,12 @@ class _DecodedImageCache {
   static final _cache = <String, Uint8List>{};
 
   static String keyFor(String data) {
+    // Avoid String.hashCode on multi‑MB base64 — that freezes the UI on rebuild.
     final v = data.trim();
     if (v.length <= 200) return v;
-    return '${v.length}_${v.hashCode}_${v.substring(0, 64)}';
+    final head = v.substring(0, 48);
+    final tail = v.substring(v.length - 24);
+    return '${v.length}_${head}_$tail';
   }
 
   static Uint8List? get(String key) => _cache[key];

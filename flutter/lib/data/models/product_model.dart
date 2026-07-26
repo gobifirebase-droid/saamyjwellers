@@ -49,6 +49,10 @@ class ProductModel {
   /// When true, hovering the catalog card keeps the cropped preview framing.
   final bool hoverLikePreview;
   final bool inStock;
+  /// When Store control “product Buy / Enquire override” is ON, this flag
+  /// decides Buy (true) vs Enquire (false) for this product — in both online
+  /// and offline store mode. When override is OFF, store mode applies to all.
+  final bool allowBuyWhenOffline;
   /// Soft-delete timestamp; null = live (shown in catalog).
   final DateTime? deletedAt;
 
@@ -72,6 +76,7 @@ class ProductModel {
     this.bannerType = ProductBannerType.normal,
     this.hoverLikePreview = false,
     this.inStock = true,
+    this.allowBuyWhenOffline = false,
     this.deletedAt,
   });
 
@@ -172,6 +177,7 @@ class ProductModel {
     String? bannerType,
     bool? hoverLikePreview,
     bool? inStock,
+    bool? allowBuyWhenOffline,
     DateTime? deletedAt,
     bool clearDeletedAt = false,
   }) {
@@ -195,6 +201,7 @@ class ProductModel {
       bannerType: bannerType ?? this.bannerType,
       hoverLikePreview: hoverLikePreview ?? this.hoverLikePreview,
       inStock: inStock ?? this.inStock,
+      allowBuyWhenOffline: allowBuyWhenOffline ?? this.allowBuyWhenOffline,
       deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
     );
   }
@@ -219,6 +226,7 @@ class ProductModel {
       'bannerType': ProductBannerType.normalize(bannerType),
       'hoverLikePreview': hoverLikePreview,
       'inStock': inStock,
+      'allowBuyWhenOffline': allowBuyWhenOffline,
       if (deletedAt != null) 'deletedAt': deletedAt!.toIso8601String(),
     };
   }
@@ -293,6 +301,7 @@ class ProductModel {
       ),
       hoverLikePreview: map['hoverLikePreview'] as bool? ?? false,
       inStock: map['inStock'] as bool? ?? true,
+      allowBuyWhenOffline: map['allowBuyWhenOffline'] as bool? ?? false,
       deletedAt: SoftDelete.parseDeletedAt(map['deletedAt']),
     );
   }
@@ -391,6 +400,7 @@ class ProductBannerType {
   static const trending = 'Trending Products';
   static const lightweight = 'Lightweight Models';
   static const festival = 'Festival Offers';
+  static const kids = 'Kids';
 
   /// Choices shown on the product form (includes Normal).
   static const productChoices = [
@@ -399,10 +409,17 @@ class ProductBannerType {
     trending,
     lightweight,
     festival,
+    kids,
   ];
 
   /// Choices for banner documents (excludes Normal).
-  static const bannerChoices = [bestSellers, trending, lightweight, festival];
+  static const bannerChoices = [
+    bestSellers,
+    trending,
+    lightweight,
+    festival,
+    kids,
+  ];
 
   static bool isNormal(String? value) {
     final key = (value ?? '').trim().toLowerCase();
@@ -429,6 +446,10 @@ class ProductBannerType {
       case 'festival offers':
       case 'festival':
         return festival;
+      case 'kids':
+      case 'kids section':
+      case 'kids collection':
+        return kids;
       default:
         for (final known in [...productChoices, ...bannerChoices]) {
           if (known.toLowerCase() == key) return known;

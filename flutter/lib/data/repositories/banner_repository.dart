@@ -52,6 +52,7 @@ class BannerRepository {
       return;
     }
     await _ensureBestSellersBanner();
+    await _ensureKidsBanner();
   }
 
   Future<void> _ensureBestSellersBanner() async {
@@ -69,6 +70,25 @@ class BannerRepository {
         emoji: '⭐',
         colorHex: '#6B1E2A',
         sortOrder: 0,
+      ),
+    );
+  }
+
+  Future<void> _ensureKidsBanner() async {
+    final snap = await _banners.get();
+    for (final doc in snap.docs) {
+      final type = ProductBannerType.normalize(doc.data()['type'] as String?, fallback: '');
+      if (type == ProductBannerType.kids) return;
+    }
+    await createBanner(
+      const BannerModel(
+        id: '',
+        title: 'Kids',
+        subtitle: 'Cute lightweight jewellery for little ones',
+        type: 'Kids',
+        emoji: '🧒',
+        colorHex: '#6B1E2A',
+        sortOrder: 5,
       ),
     );
   }
@@ -109,6 +129,15 @@ class BannerRepository {
       emoji: '🎉',
       colorHex: '#4A1219',
       sortOrder: 4,
+    ),
+    BannerModel(
+      id: '',
+      title: 'Kids',
+      subtitle: 'Cute lightweight jewellery for little ones',
+      type: 'Kids',
+      emoji: '🧒',
+      colorHex: '#6B1E2A',
+      sortOrder: 5,
     ),
   ];
 }

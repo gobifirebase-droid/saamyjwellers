@@ -1,7 +1,10 @@
+import 'package:sammy_jewellers/data/models/product_model.dart';
+
 /// Global shop behaviour controlled from the admin panel.
 class ShopSettings {
   const ShopSettings({
     this.onlineMode = true,
+    this.allowProductBuyOverride = false,
     this.enquiryNotifyEmail = defaultEnquiryNotifyEmail,
     this.orderNotifyEmail = defaultOrderNotifyEmail,
     this.storeContactEmail = defaultStoreContactEmail,
@@ -23,6 +26,10 @@ class ShopSettings {
   /// When true, customers can place orders directly.
   /// When false, they submit an enquiry for sales follow-up instead.
   final bool onlineMode;
+
+  /// When store is offline: if true, products marked [ProductModel.allowBuyWhenOffline]
+  /// can still be bought. If false, all products stay enquiry-only.
+  final bool allowProductBuyOverride;
 
   /// Inbox(es) for product-enquiry emails (comma / semicolon / newline separated).
   final String enquiryNotifyEmail;
@@ -49,6 +56,27 @@ class ShopSettings {
       emailJsServiceId.trim().isNotEmpty &&
       emailJsTemplateId.trim().isNotEmpty &&
       emailJsPublicKey.trim().isNotEmpty;
+
+  /// Effective buy vs enquire for a product under current store settings.
+  ///
+  /// Override OFF → store mode wins for every product:
+  ///   online → Buy, offline → Enquire (product flags ignored).
+  /// Override ON → each product’s [ProductModel.allowBuyWhenOffline] flag decides
+  /// (works in both online and offline store mode).
+  bool allowsBuyFor(ProductModel product) {
+    if (allowProductBuyOverride) return product.allowBuyWhenOffline;
+    return onlineMode;
+  }
+
+  /// True when the cart can place a normal order (not enquiry).
+  bool allowsOrderCheckout(Iterable<ProductModel> products) {
+    if (allowProductBuyOverride) {
+      final list = products.toList();
+      if (list.isEmpty) return false;
+      return list.every((p) => p.allowBuyWhenOffline);
+    }
+    return onlineMode;
+  }
 
   static List<String> parseEmailList(String? raw) {
     if (raw == null || raw.trim().isEmpty) return const [];
@@ -108,6 +136,7 @@ class ShopSettings {
     final order = orderRaw.isEmpty ? enquiry : orderRaw;
     return ShopSettings(
       onlineMode: map['onlineMode'] as bool? ?? true,
+      allowProductBuyOverride: map['allowProductBuyOverride'] as bool? ?? false,
       enquiryNotifyEmail: enquiry,
       orderNotifyEmail: order,
       storeContactEmail: _orDefault(
@@ -141,6 +170,7 @@ class ShopSettings {
 
   Map<String, dynamic> toMap() => {
         'onlineMode': onlineMode,
+        'allowProductBuyOverride': allowProductBuyOverride,
         'enquiryNotifyEmail': normalizeEmailList(enquiryNotifyEmail),
         'orderNotifyEmail': normalizeEmailList(orderNotifyEmail),
         'storeContactEmail': storeContactEmail.trim(),
@@ -154,6 +184,7 @@ class ShopSettings {
 
   ShopSettings copyWith({
     bool? onlineMode,
+    bool? allowProductBuyOverride,
     String? enquiryNotifyEmail,
     String? orderNotifyEmail,
     String? storeContactEmail,
@@ -165,6 +196,8 @@ class ShopSettings {
   }) =>
       ShopSettings(
         onlineMode: onlineMode ?? this.onlineMode,
+        allowProductBuyOverride:
+            allowProductBuyOverride ?? this.allowProductBuyOverride,
         enquiryNotifyEmail: enquiryNotifyEmail ?? this.enquiryNotifyEmail,
         orderNotifyEmail: orderNotifyEmail ?? this.orderNotifyEmail,
         storeContactEmail: storeContactEmail ?? this.storeContactEmail,

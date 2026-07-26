@@ -77,7 +77,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     final passCtrl = TextEditingController();
     final contactCtrl = TextEditingController(text: user.contact);
     final formKey = GlobalKey<FormState>();
-    var isAdmin = user.isAdmin;
+    var role = user.role;
     var obscure = true;
 
     try {
@@ -142,12 +142,36 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                         return null;
                       },
                     ),
-                    const SizedBox(height: 8),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Admin role'),
-                      value: isAdmin,
-                      onChanged: (v) => setLocal(() => isAdmin = v),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<UserRole>(
+                      key: ValueKey(role),
+                      initialValue: role,
+                      decoration: const InputDecoration(
+                        labelText: 'Role',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        for (final r in UserRole.values)
+                          DropdownMenuItem(value: r, child: Text(r.label)),
+                      ],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        setLocal(() => role = v);
+                      },
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      role == UserRole.admin
+                          ? 'Full admin — Accounting, Users, and all sections'
+                          : role == UserRole.sales
+                              ? 'Sales — admin panel without Accounting or Users'
+                              : 'User — catalog only, no admin panel',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.black.withValues(alpha: 0.55),
+                        height: 1.3,
+                      ),
                     ),
                   ],
                 ),
@@ -198,7 +222,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
           password: password,
           contact: contact,
           dob: user.dob,
-          isAdmin: isAdmin,
+          role: role,
         );
         if (!mounted) return;
         Navigator.of(context).pop(); // loading
@@ -209,9 +233,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
           notes.add('username updated');
         }
         if (contact != user.contact.trim()) notes.add('mobile updated');
-        if (isAdmin != user.isAdmin) {
-          notes.add(isAdmin ? 'admin enabled' : 'admin disabled');
-        }
+        if (role != user.role) notes.add('role → ${role.label}');
         notes.add(password.isEmpty ? 'password not changed' : 'password changed');
 
         ScaffoldMessenger.of(context).showSnackBar(
@@ -244,7 +266,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     final passCtrl = TextEditingController();
     final contactCtrl = TextEditingController();
     final formKey = GlobalKey<FormState>();
-    var isAdmin = false;
+    var role = UserRole.user;
 
     try {
       final ok = await showDialog<bool>(
@@ -298,12 +320,23 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                         return null;
                       },
                     ),
-                    const SizedBox(height: 8),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Admin role'),
-                      value: isAdmin,
-                      onChanged: (v) => setLocal(() => isAdmin = v),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<UserRole>(
+                      key: ValueKey(role),
+                      initialValue: role,
+                      decoration: const InputDecoration(
+                        labelText: 'Role',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        for (final r in UserRole.values)
+                          DropdownMenuItem(value: r, child: Text(r.label)),
+                      ],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        setLocal(() => role = v);
+                      },
                     ),
                   ],
                 ),
@@ -351,12 +384,12 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
           username: username,
           password: password,
           contact: contact,
-          isAdmin: isAdmin,
+          role: role,
         );
         if (!mounted) return;
         Navigator.of(context).pop(); // loading
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('User "$username" added')),
+          SnackBar(content: Text('User "$username" added as ${role.label}')),
         );
       } catch (e) {
         if (!mounted) return;
@@ -375,21 +408,52 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     }
   }
 
-  Future<void> _toggleRole(UserModel user) async {
-    final nextAdmin = !user.isAdmin;
+  Future<void> _changeRole(UserModel user) async {
+    var next = user.role;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Change role?'),
-        content: Text(nextAdmin ? 'Make "${user.username}" an Admin?' : 'Make "${user.username}" a User?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirm')),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Change role'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('User: ${user.username}'),
+              const SizedBox(height: 12),
+              for (final r in UserRole.values)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(r.label),
+                  subtitle: Text(
+                    r == UserRole.admin
+                        ? 'Full access'
+                        : r == UserRole.sales
+                            ? 'No Accounting / Users'
+                            : 'Catalog only',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: Icon(
+                    next == r ? Icons.check_circle : Icons.circle_outlined,
+                    color: next == r ? AppColors.deepGold : Colors.black38,
+                  ),
+                  onTap: () => setLocal(() => next = r),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
       ),
     );
-    if (ok != true) return;
-    await _service.updateUserRole(userId: user.id, isAdmin: nextAdmin);
+    if (ok != true || next == user.role) return;
+    await _service.updateUserRole(userId: user.id, role: next);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${user.username} → ${next.label}')),
+    );
   }
 
   Future<void> _deleteUser(UserModel user) async {
@@ -430,6 +494,36 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final canManage = context.watch<AuthController>().canManageUsers;
+    if (!canManage) {
+      return AdminPageScaffold(
+        title: 'Manage users',
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.lock_outline, size: 40, color: AppColors.gold.withValues(alpha: 0.8)),
+                const SizedBox(height: 12),
+                const Text(
+                  'User management is only available to Admin.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  style: FilledButton.styleFrom(backgroundColor: AppColors.deepGold),
+                  child: const Text('Go back'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return AdminPageScaffold(
       title: 'Manage users',
       actions: [
@@ -578,7 +672,11 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                           decoration: BoxDecoration(
-                                            color: u.isAdmin ? AppColors.deepGold : AppColors.softGoldBg,
+                                            color: u.role == UserRole.admin
+                                                ? AppColors.deepGold
+                                                : u.role == UserRole.sales
+                                                    ? AppColors.champagne
+                                                    : AppColors.softGoldBg,
                                             borderRadius: BorderRadius.circular(20),
                                             border: Border.all(color: AppColors.gold),
                                           ),
@@ -587,7 +685,9 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                                             style: TextStyle(
                                               fontSize: 11,
                                               fontWeight: FontWeight.w700,
-                                              color: u.isAdmin ? Colors.white : AppColors.deepGold,
+                                              color: u.role == UserRole.admin
+                                                  ? Colors.white
+                                                  : AppColors.deepGold,
                                             ),
                                           ),
                                         ),
@@ -618,12 +718,12 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                                         const SizedBox(width: 8),
                                         Expanded(
                                           child: OutlinedButton.icon(
-                                            onPressed: () => _toggleRole(u),
-                                            icon: Icon(
-                                              u.isAdmin ? Icons.person_outline : Icons.admin_panel_settings_outlined,
+                                            onPressed: () => _changeRole(u),
+                                            icon: const Icon(
+                                              Icons.manage_accounts_outlined,
                                               size: 18,
                                             ),
-                                            label: Text(u.isAdmin ? 'Make user' : 'Make admin'),
+                                            label: const Text('Change role'),
                                           ),
                                         ),
                                       ],

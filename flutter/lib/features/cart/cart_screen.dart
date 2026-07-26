@@ -215,10 +215,13 @@ class _CartScreenState extends State<CartScreen> {
             : StreamBuilder<ShopSettings>(
                 stream: _shopSettingsStream,
                 builder: (context, settingsSnap) {
-                  final online = settingsSnap.data?.onlineMode ?? true;
+                  final settings = settingsSnap.data ?? ShopSettings.defaults();
+                  final canBuy = settings.allowsOrderCheckout(
+                    cart.items.map((i) => i.product),
+                  );
                   final content = Column(
                     children: [
-                      if (!online)
+                      if (!settings.onlineMode)
                         Material(
                           color: AppColors.softGoldBg,
                           child: Padding(
@@ -233,7 +236,9 @@ class _CartScreenState extends State<CartScreen> {
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'Online ordering is paused. Share your details and our sales team will contact you.',
+                                    canBuy
+                                        ? 'Store is offline, but these products can still be ordered.'
+                                        : 'Online ordering is paused. Share your details and our sales team will contact you.',
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: Colors.black.withValues(alpha: 0.7),
@@ -327,7 +332,7 @@ class _CartScreenState extends State<CartScreen> {
                                 child: ElevatedButton(
                                   onPressed: _buying
                                       ? null
-                                      : () => _onPrimaryAction(online),
+                                      : () => _onPrimaryAction(canBuy),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: Colors.white,
                                     foregroundColor: AppColors.deepGold,
@@ -342,7 +347,7 @@ class _CartScreenState extends State<CartScreen> {
                                           ),
                                         )
                                       : Text(
-                                          online ? 'Buy now' : 'I am interested',
+                                          canBuy ? 'Buy now' : 'I am interested',
                                           style: GoogleFonts.cinzel(
                                             fontWeight: FontWeight.w700,
                                             letterSpacing: 1,

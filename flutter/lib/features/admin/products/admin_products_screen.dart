@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:sammy_jewellers/core/theme/app_theme.dart';
@@ -26,19 +28,28 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   final _repo = ProductRepository();
   final _recompress = ProductImageRecompressService();
   final _productIdCtrl = TextEditingController();
+  final _idFromCtrl = TextEditingController();
+  final _idToCtrl = TextEditingController();
 
   /// Draft filter values (edited before Apply).
   String _draftType = 'All';
   String? _draftWeightPreset;
   String? _draftAudience;
   String? _draftBannerType;
+  /// null = all, true = buy when offline, false = enquire only
+  bool? _draftBuyMode;
+  _ProductSort _draftSort = _ProductSort.none;
 
   /// Applied filter values (used after Apply).
   String _productIdQ = '';
+  int? _idFrom;
+  int? _idTo;
   String _type = 'All';
   String? _weightPreset;
   String? _audienceFilter;
   String? _bannerTypeFilter;
+  bool? _buyModeFilter;
+  _ProductSort _sort = _ProductSort.none;
 
   /// Products load only after the user taps Apply.
   bool _hasApplied = false;
@@ -52,32 +63,63 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
 
   bool _showDeleted = false;
 
-  Stream<List<ProductModel>> get _productsStream =>
-      _repo.watchProducts(includeDeleted: _showDeleted);
+  /// Stable stream so StreamBuilder does not resubscribe (and re-parse all
+  /// images) on every setState.
+  Stream<List<ProductModel>>? _productsStream;
+  bool? _streamIncludeDeleted;
+
+  Stream<List<ProductModel>> get _cachedProductsStream {
+    if (_productsStream == null || _streamIncludeDeleted != _showDeleted) {
+      _streamIncludeDeleted = _showDeleted;
+      _productsStream = _repo.watchProducts(includeDeleted: _showDeleted);
+    }
+    return _productsStream!;
+  }
 
   bool get _hasActiveFilters =>
       _productIdQ.trim().isNotEmpty ||
+      _idFrom != null ||
+      _idTo != null ||
       _type != 'All' ||
       _weightPreset != null ||
       _audienceFilter != null ||
-      _bannerTypeFilter != null;
+      _bannerTypeFilter != null ||
+      _buyModeFilter != null ||
+      _sort != _ProductSort.none;
 
   @override
   void dispose() {
     _productIdCtrl.dispose();
+    _idFromCtrl.dispose();
+    _idToCtrl.dispose();
     super.dispose();
+  }
+
+  /// Accepts `10`, `000010`, or `SJ-000010`.
+  static int? _parseIdBound(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return null;
+    final fromCode = ProductRepository.parseProductCodeNum(t);
+    if (fromCode != null) return fromCode;
+    return int.tryParse(t);
   }
 
   List<ProductModel> _filtered(List<ProductModel> products) {
     final idQ = _productIdQ.trim().toLowerCase();
 
-    return products.where((p) {
+    final list = products.where((p) {
       if (idQ.isNotEmpty) {
         final code = p.displayProductId.toLowerCase();
         final rawId = p.id.toLowerCase();
         if (code != idQ && rawId != idQ && !code.contains(idQ)) {
           return false;
         }
+      }
+      if (_idFrom != null || _idTo != null) {
+        final codeNum = ProductRepository.parseProductCodeNum(p.productCode);
+        if (codeNum == null) return false;
+        if (_idFrom != null && codeNum < _idFrom!) return false;
+        if (_idTo != null && codeNum > _idTo!) return false;
       }
       if (_type != 'All' && !ProductCatalog.categoriesMatch(p.category, _type)) {
         return false;
@@ -93,17 +135,58 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
         final actual = ProductBannerType.normalize(p.bannerType);
         if (wanted != actual) return false;
       }
+      if (_buyModeFilter != null &&
+          p.allowBuyWhenOffline != _buyModeFilter) {
+        return false;
+      }
       return true;
     }).toList();
+
+    if (_sort != _ProductSort.none) {
+      list.sort((a, b) {
+        switch (_sort) {
+          case _ProductSort.none:
+            return 0;
+          case _ProductSort.idAsc:
+          case _ProductSort.idDesc:
+            final an = ProductRepository.parseProductCodeNum(a.productCode) ?? 0;
+            final bn = ProductRepository.parseProductCodeNum(b.productCode) ?? 0;
+            final c = an.compareTo(bn);
+            return _sort == _ProductSort.idAsc ? c : -c;
+          case _ProductSort.weightAsc:
+          case _ProductSort.weightDesc:
+            final c = a.weightGrams.compareTo(b.weightGrams);
+            if (c != 0) {
+              return _sort == _ProductSort.weightAsc ? c : -c;
+            }
+            final an = ProductRepository.parseProductCodeNum(a.productCode) ?? 0;
+            final bn = ProductRepository.parseProductCodeNum(b.productCode) ?? 0;
+            return an.compareTo(bn);
+        }
+      });
+    }
+    return list;
   }
 
   void _applyFilters() {
     setState(() {
       _productIdQ = _productIdCtrl.text;
+      _idFrom = _parseIdBound(_idFromCtrl.text);
+      _idTo = _parseIdBound(_idToCtrl.text);
+      // Swap if user entered range backwards.
+      if (_idFrom != null && _idTo != null && _idFrom! > _idTo!) {
+        final tmp = _idFrom;
+        _idFrom = _idTo;
+        _idTo = tmp;
+        _idFromCtrl.text = '$_idFrom';
+        _idToCtrl.text = '$_idTo';
+      }
       _type = _draftType;
       _weightPreset = _draftWeightPreset;
       _audienceFilter = _draftAudience;
       _bannerTypeFilter = _draftBannerType;
+      _buyModeFilter = _draftBuyMode;
+      _sort = _draftSort;
       _hasApplied = true;
       _filtersExpanded = false;
       _selectedIds.clear();
@@ -113,15 +196,23 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   void _clearFilters() {
     setState(() {
       _productIdCtrl.clear();
+      _idFromCtrl.clear();
+      _idToCtrl.clear();
       _draftType = 'All';
       _draftWeightPreset = null;
       _draftAudience = null;
       _draftBannerType = null;
+      _draftBuyMode = null;
+      _draftSort = _ProductSort.none;
       _productIdQ = '';
+      _idFrom = null;
+      _idTo = null;
       _type = 'All';
       _weightPreset = null;
       _audienceFilter = null;
       _bannerTypeFilter = null;
+      _buyModeFilter = null;
+      _sort = _ProductSort.none;
       _hasApplied = false;
       _filtersExpanded = true;
       _selectMode = false;
@@ -132,10 +223,18 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   String get _appliedFilterSummary {
     final parts = <String>[];
     if (_productIdQ.trim().isNotEmpty) parts.add('ID: ${_productIdQ.trim()}');
+    if (_idFrom != null || _idTo != null) {
+      final from = _idFrom?.toString() ?? '…';
+      final to = _idTo?.toString() ?? '…';
+      parts.add('ID $from–$to');
+    }
     if (_type != 'All') parts.add(_type);
     if (_weightPreset != null) parts.add(_weightPreset!);
     if (_audienceFilter != null) parts.add(_audienceFilter!);
     if (_bannerTypeFilter != null) parts.add(_bannerTypeFilter!);
+    if (_buyModeFilter == true) parts.add('Buy');
+    if (_buyModeFilter == false) parts.add('Enquire');
+    if (_sort != _ProductSort.none) parts.add(_sort.label);
     if (parts.isEmpty) return 'All products';
     return parts.join(' · ');
   }
@@ -342,12 +441,71 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
           controller: _productIdCtrl,
           decoration: const InputDecoration(
             labelText: 'Product ID',
-            hintText: 'e.g. SJ-1001 (optional)',
+            hintText: 'e.g. SJ-000230 (optional)',
             prefixIcon: Icon(Icons.tag),
             isDense: true,
           ),
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => _applyFilters(),
+        ),
+        const SizedBox(height: 10),
+        _sectionLabel('Product ID range'),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _idFromCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'From',
+                  hintText: '10',
+                  isDense: true,
+                ),
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.next,
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8),
+              child: Text('to'),
+            ),
+            Expanded(
+              child: TextField(
+                controller: _idToCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'To',
+                  hintText: '20',
+                  isDense: true,
+                ),
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _applyFilters(),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Use numbers (10–20) or full codes (SJ-000010). Leave blank for no range.',
+          style: TextStyle(fontSize: 11, color: Colors.black.withValues(alpha: 0.5)),
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Sort by (optional)'),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final sort in _ProductSort.values)
+              _filterChip(
+                label: sort.label,
+                selected: _draftSort == sort,
+                onTap: () => setState(() => _draftSort = sort),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Default is no sort (Firestore order). Pick a sort only when you need it.',
+          style: TextStyle(fontSize: 11, color: Colors.black.withValues(alpha: 0.5)),
         ),
         const SizedBox(height: 10),
         InputDecorator(
@@ -427,6 +585,29 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                 selected: _draftBannerType == type,
                 onTap: () => setState(() => _draftBannerType = type),
               ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Buy / Enquire (when store offline)'),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            _filterChip(
+              label: 'All',
+              selected: _draftBuyMode == null,
+              onTap: () => setState(() => _draftBuyMode = null),
+            ),
+            _filterChip(
+              label: 'Buy',
+              selected: _draftBuyMode == true,
+              onTap: () => setState(() => _draftBuyMode = true),
+            ),
+            _filterChip(
+              label: 'Enquire',
+              selected: _draftBuyMode == false,
+              onTap: () => setState(() => _draftBuyMode = false),
+            ),
           ],
         ),
       ],
@@ -615,6 +796,29 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
+                                if (p.allowBuyWhenOffline)
+                                  Container(
+                                    margin: const EdgeInsets.only(left: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.green.shade50,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: Colors.green.shade300,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'BUY',
+                                      style: TextStyle(
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.green.shade800,
+                                      ),
+                                    ),
+                                  ),
                                 if (oversized)
                                   Container(
                                     margin: const EdgeInsets.only(left: 6),
@@ -777,15 +981,60 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       ),
     );
     if (ok != true || !mounted) return;
+
+    final progress = ValueNotifier<int>(0);
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            content: ValueListenableBuilder<int>(
+              valueListenable: progress,
+              builder: (_, count, _) {
+                return Row(
+                  children: [
+                    const SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Text(
+                        count == 0
+                            ? 'Deleting permanently…'
+                            : 'Deleting in progress…\nDeleted $count so far',
+                        style: const TextStyle(height: 1.35),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+
     try {
-      final n = await _repo.clearDeletedProducts();
+      final n = await _repo.clearDeletedProducts(
+        onProgress: (count) {
+          progress.value = count;
+        },
+      );
       if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Permanently deleted $n product(s)')),
       );
     } catch (e) {
       if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+    } finally {
+      progress.dispose();
     }
   }
 
@@ -881,7 +1130,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
 
           final productList = Expanded(
             child: StreamBuilder<List<ProductModel>>(
-              stream: _productsStream,
+              stream: _cachedProductsStream,
               builder: (context, snap) {
                 if (snap.hasError) {
                   return Center(
@@ -987,3 +1236,19 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
 }
 
 enum _CompressChoice { oversizedOnly, forceAll }
+
+enum _ProductSort {
+  none,
+  idAsc,
+  idDesc,
+  weightAsc,
+  weightDesc;
+
+  String get label => switch (this) {
+        none => 'No sort',
+        idAsc => 'ID ↑',
+        idDesc => 'ID ↓',
+        weightAsc => 'Weight ↑',
+        weightDesc => 'Weight ↓',
+      };
+}

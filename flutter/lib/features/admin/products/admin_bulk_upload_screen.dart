@@ -151,6 +151,8 @@ class _AdminBulkUploadScreenState extends State<AdminBulkUploadScreen> {
       _uploadStatus = 'Starting…';
     });
 
+    await _productRepo.ensureProductCodeCounterSynced();
+
     for (var i = 0; i < _images.length; i++) {
       final img = _images[i];
       if (!mounted) break;

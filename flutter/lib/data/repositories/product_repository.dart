@@ -82,14 +82,58 @@ class ProductRepository {
 
   /// Live catalog stream. Soft-deleted products are always excluded so the
   /// shop home never shows trash.
-  Stream<List<ProductModel>> watchProducts({bool includeDeleted = false}) {
-    return _products.snapshots().map((snap) {
-      final list = _parseDocs(snap);
-      if (includeDeleted) {
-        return list.where((p) => p.isDeleted).toList(growable: false);
+  Stream<List<ProductModel>> watchProducts({bool includeDeleted = false}) async* {
+    final cache = <String, ProductModel>{};
+    var primed = false;
+
+    await for (final snap in _products.snapshots()) {
+      if (!primed) {
+        cache.clear();
+        for (final doc in snap.docs) {
+          try {
+            cache[doc.id] = ProductModel.fromMap(doc.id, doc.data());
+          } catch (_) {
+            // Skip a single corrupt document instead of failing the whole catalog.
+          }
+        }
+        primed = true;
+      } else {
+        // Incremental: only re-parse docs that actually changed (avoids re-decoding
+        // every base64 image on each product edit).
+        if (snap.docChanges.isEmpty) continue;
+        for (final change in snap.docChanges) {
+          switch (change.type) {
+            case DocumentChangeType.removed:
+              cache.remove(change.doc.id);
+              break;
+            case DocumentChangeType.added:
+            case DocumentChangeType.modified:
+              final data = change.doc.data();
+              if (data == null) {
+                cache.remove(change.doc.id);
+                break;
+              }
+              try {
+                cache[change.doc.id] = _productFromSnapshot(
+                  change.doc.id,
+                  data,
+                  previous: cache[change.doc.id],
+                );
+              } catch (_) {
+                cache.remove(change.doc.id);
+              }
+              break;
+          }
+        }
       }
-      return list.where((p) => !p.isDeleted).toList(growable: false);
-    });
+
+      final values = cache.values;
+      if (includeDeleted) {
+        yield values.where((p) => p.isDeleted).toList(growable: false);
+      } else {
+        yield values.where((p) => !p.isDeleted).toList(growable: false);
+      }
+    }
   }
 
   List<ProductModel> _parseDocs(QuerySnapshot<Map<String, dynamic>> snap) {
@@ -104,6 +148,34 @@ class ProductRepository {
     return list;
   }
 
+  /// Reuse prior image string refs when the photo bytes did not change, so list
+  /// rebuilds after a text-only edit stay cheap.
+  static ProductModel _productFromSnapshot(
+    String id,
+    Map<String, dynamic> data, {
+    ProductModel? previous,
+  }) {
+    final parsed = ProductModel.fromMap(id, data);
+    if (previous == null) return parsed;
+
+    final sameCatalog = _sameStoredImage(previous.imageUrl, parsed.imageUrl);
+    final sameFull = _sameStoredImage(previous.fullImageUrl, parsed.fullImageUrl);
+    if (!sameCatalog && !sameFull) return parsed;
+
+    return parsed.copyWith(
+      imageUrl: sameCatalog ? previous.imageUrl : parsed.imageUrl,
+      fullImageUrl: sameFull ? previous.fullImageUrl : parsed.fullImageUrl,
+    );
+  }
+
+  static bool _sameStoredImage(String a, String b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    if (a.length <= 96) return a == b;
+    return a.substring(0, 48) == b.substring(0, 48) &&
+        a.substring(a.length - 24) == b.substring(b.length - 24);
+  }
+
   Future<List<ProductModel>> fetchAllProducts({bool includeDeleted = false}) async {
     final snap = await _products.get();
     final list = _parseDocs(snap);
@@ -115,6 +187,7 @@ class ProductRepository {
 
   /// Preview of the next product code (does not consume a number).
   Future<String> peekNextProductCode() async {
+    await ensureProductCodeCounterSynced();
     final last = await _readCounterLast();
     final next = last + 1;
     if (next > _maxProductCodeNum) {
@@ -128,8 +201,52 @@ class ProductRepository {
     return (snap.data()?['last'] as num?)?.toInt() ?? 0;
   }
 
+  /// One sync per isolate: raise counter to max existing SJ-###### if behind.
+  static Future<void>? _counterSyncFuture;
+
+  /// Call before bulk creates (also invoked automatically from [createProduct]).
+  Future<void> ensureProductCodeCounterSynced() {
+    return _counterSyncFuture ??= _syncProductCodeCounterOnce();
+  }
+
+  Future<void> _syncProductCodeCounterOnce() async {
+    final maxExisting = await _maxExistingProductCodeNum();
+    if (maxExisting <= 0) return;
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(_codeCounterRef);
+      final last = (snap.data()?['last'] as num?)?.toInt() ?? 0;
+      if (maxExisting > last) {
+        tx.set(_codeCounterRef, {'last': maxExisting});
+      }
+    });
+  }
+
+  /// Highest numeric SJ-###### already used (live + trash).
+  Future<int> _maxExistingProductCodeNum() async {
+    try {
+      final snap = await _products
+          .orderBy('productCode', descending: true)
+          .limit(1)
+          .get();
+      if (snap.docs.isEmpty) return 0;
+      final code = (snap.docs.first.data()['productCode'] as String?)?.trim() ?? '';
+      return parseProductCodeNum(code) ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static int? parseProductCodeNum(String code) {
+    final m = RegExp(r'^SJ-(\d{1,6})$', caseSensitive: false).firstMatch(code.trim());
+    if (m == null) return null;
+    return int.tryParse(m.group(1)!);
+  }
+
   Future<String> createProduct(ProductModel product, MetalRates rates) async {
     final priced = product.withRecalculatedPrice(rates);
+
+    // Prevent reissuing IDs when counter was reset/lowered while products remain.
+    await ensureProductCodeCounterSynced();
 
     final code = await _db.runTransaction((tx) async {
       final snap = await tx.get(_codeCounterRef);
@@ -160,15 +277,89 @@ class ProductRepository {
     return productRef.id;
   }
 
-  /// The product code is immutable after creation.
-  Future<void> updateProduct(ProductModel product) async {
-    final existing = await _products.doc(product.id).get();
-    final existingCode = (existing.data()?['productCode'] as String?)?.trim() ?? '';
-    final lockedCode = existingCode.isNotEmpty ? existingCode : product.productCode;
-    await _products.doc(product.id).set({
-      ...product.toMap(),
-      'productCode': lockedCode,
-    });
+  /// Patches product fields. [productCode] is never written (immutable after create).
+  ///
+  /// Pass [includeCatalogImage] / [includeFullImage] only when those fields
+  /// actually changed — omitting them avoids re-uploading large base64 payloads
+  /// on text-only edits.
+  ///
+  /// When [onlyChangedFrom] is set, only fields that differ from that snapshot
+  /// are written (plus any included image fields).
+  Future<void> updateProduct(
+    ProductModel product, {
+    bool includeCatalogImage = true,
+    bool includeFullImage = true,
+    ProductModel? onlyChangedFrom,
+  }) async {
+    final Map<String, dynamic> map;
+    if (onlyChangedFrom != null) {
+      map = _diffProductFields(onlyChangedFrom, product);
+    } else {
+      map = Map<String, dynamic>.from(product.toMap());
+      map.remove('productCode');
+    }
+
+    if (includeCatalogImage) {
+      map['imageUrl'] = product.imageUrl;
+    } else {
+      map.remove('imageUrl');
+    }
+    if (includeFullImage) {
+      map['fullImageUrl'] = product.fullImageUrl;
+    } else {
+      map.remove('fullImageUrl');
+    }
+
+    if (map.isEmpty) return;
+
+    try {
+      await _products.doc(product.id).update(map);
+    } on FirebaseException catch (e) {
+      if (e.code == 'invalid-argument' ||
+          (e.message ?? '').toLowerCase().contains('size')) {
+        throw Exception(
+          'Product image is too large to save. Use a smaller photo and try again.',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  /// Non-image fields that differ between [before] and [after].
+  static Map<String, dynamic> _diffProductFields(
+    ProductModel before,
+    ProductModel after,
+  ) {
+    final map = <String, dynamic>{};
+    void put(String key, Object? next, Object? prev) {
+      if (next != prev) map[key] = next;
+    }
+
+    put('description', after.description, before.description);
+    put('category', after.category, before.category);
+    put('forAudience', after.forAudience, before.forAudience);
+    put('price', after.price, before.price);
+    put('weightGrams', after.weightGrams, before.weightGrams);
+    put('wastagePercent', after.wastagePercent, before.wastagePercent);
+    put('discountPercent', after.discountPercent, before.discountPercent);
+    put('makingCharges', after.makingCharges, before.makingCharges);
+    put('metal', after.metal, before.metal);
+    final purity = ProductPurity.normalize(after.purity);
+    put('purity', purity, ProductPurity.normalize(before.purity));
+    final carat = after.carat.isEmpty ? ProductPurity.caratFor(after.purity) : after.carat;
+    final beforeCarat =
+        before.carat.isEmpty ? ProductPurity.caratFor(before.purity) : before.carat;
+    put('carat', carat, beforeCarat);
+    put('imageEmoji', after.imageEmoji, before.imageEmoji);
+    put(
+      'bannerType',
+      ProductBannerType.normalize(after.bannerType),
+      ProductBannerType.normalize(before.bannerType),
+    );
+    put('hoverLikePreview', after.hoverLikePreview, before.hoverLikePreview);
+    put('inStock', after.inStock, before.inStock);
+    put('allowBuyWhenOffline', after.allowBuyWhenOffline, before.allowBuyWhenOffline);
+    return map;
   }
 
   /// Soft-delete — removes from catalog; keep record for admin trash view.
@@ -188,21 +379,64 @@ class ProductRepository {
     await _products.doc(id).update(SoftDelete.restoreFields());
   }
 
-  Future<int> clearDeletedProducts() async {
+  /// Permanently removes soft-deleted products.
+  ///
+  /// Queries docs with `deletedAt` set (not the first N of the whole catalog).
+  /// [onProgress] reports how many have been deleted so far.
+  Future<int> clearDeletedProducts({
+    void Function(int deletedSoFar)? onProgress,
+  }) async {
     var deleted = 0;
-    while (true) {
-      final snap = await _products.limit(400).get();
-      final doomed = snap.docs.where((d) {
-        return SoftDelete.parseDeletedAt(d.data()['deletedAt']) != null;
-      }).toList();
-      if (doomed.isEmpty) break;
+    const pageSize = 80;
+
+    Future<int> deleteBatch(List<QueryDocumentSnapshot<Map<String, dynamic>>> doomed) async {
+      if (doomed.isEmpty) return 0;
       final batch = _db.batch();
       for (final doc in doomed) {
         batch.delete(doc.reference);
-        deleted++;
       }
       await batch.commit();
-      if (snap.docs.length < 400) break;
+      return doomed.length;
+    }
+
+    // Preferred path: only soft-deleted docs (ISO deletedAt string > '').
+    try {
+      while (true) {
+        final snap = await _products
+            .where('deletedAt', isGreaterThan: '')
+            .limit(pageSize)
+            .get();
+        final doomed = snap.docs
+            .where((d) => SoftDelete.parseDeletedAt(d.data()['deletedAt']) != null)
+            .toList();
+        if (doomed.isEmpty) break;
+        deleted += await deleteBatch(doomed);
+        onProgress?.call(deleted);
+        if (snap.docs.length < pageSize) break;
+      }
+      return deleted;
+    } on FirebaseException {
+      // Missing index / query unsupported — paginate whole collection.
+    }
+
+    DocumentSnapshot<Map<String, dynamic>>? cursor;
+    while (true) {
+      Query<Map<String, dynamic>> q =
+          _products.orderBy(FieldPath.documentId).limit(pageSize);
+      if (cursor != null) {
+        q = q.startAfterDocument(cursor);
+      }
+      final snap = await q.get();
+      if (snap.docs.isEmpty) break;
+      cursor = snap.docs.last;
+      final doomed = snap.docs
+          .where((d) => SoftDelete.parseDeletedAt(d.data()['deletedAt']) != null)
+          .toList();
+      if (doomed.isNotEmpty) {
+        deleted += await deleteBatch(doomed);
+        onProgress?.call(deleted);
+      }
+      if (snap.docs.length < pageSize) break;
     }
     return deleted;
   }
@@ -287,6 +521,7 @@ class ProductRepository {
       await batch.commit();
     }
     await _codeCounterRef.set({'last': 0});
+    _counterSyncFuture = null; // allow re-sync after wipe
   }
 
   /// Patches every matching product; recalculates price when pricing fields change.

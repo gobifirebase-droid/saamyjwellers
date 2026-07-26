@@ -10,35 +10,41 @@ class AuthController extends ChangeNotifier {
   final AuthService _auth;
   UserModel? _user;
   bool _loading = true;
-  /// When true, an admin is browsing the customer catalog experience.
+  /// When true, an admin/sales user is browsing the customer catalog experience.
   bool _adminUserMode = false;
 
   static const _prefsAdminUserMode = 'admin_user_mode';
 
   UserModel? get user => _user;
   bool get isLoggedIn => _user != null;
+  /// Full admin only (not sales).
   bool get isAdmin => _user?.isAdmin == true;
+  bool get isSales => _user?.role == UserRole.sales;
+  /// Admin or sales — can open the admin panel.
+  bool get canAccessAdmin => _user?.canAccessAdmin == true;
+  bool get canManageUsers => _user?.canManageUsers == true;
+  bool get canViewAccounting => _user?.canViewAccounting == true;
   bool get loading => _loading;
 
-  /// Admin currently using the shop as a normal user.
-  bool get isAdminInUserMode => isAdmin && _adminUserMode;
+  /// Staff currently using the shop as a normal customer.
+  bool get isAdminInUserMode => canAccessAdmin && _adminUserMode;
 
-  /// Admin should land on / stay in the admin panel.
-  bool get shouldShowAdminShell => isAdmin && !_adminUserMode;
+  /// Staff should land on / stay in the admin panel.
+  bool get shouldShowAdminShell => canAccessAdmin && !_adminUserMode;
 
   Future<void> restoreSession() async {
     _user = await _auth.getCurrentUser();
     final prefs = await SharedPreferences.getInstance();
     _adminUserMode = prefs.getBool(_prefsAdminUserMode) ?? false;
-    if (_user?.isAdmin != true) _adminUserMode = false;
+    if (_user?.canAccessAdmin != true) _adminUserMode = false;
     _loading = false;
     notifyListeners();
   }
 
   Future<void> login(String username, String password) async {
     _user = await _auth.login(username: username, password: password);
-    // A fresh admin login opens the admin panel by default.
-    if (_user?.isAdmin == true) {
+    // Fresh staff login opens the admin panel by default.
+    if (_user?.canAccessAdmin == true) {
       await _setAdminUserMode(false);
     } else {
       _adminUserMode = false;
@@ -66,13 +72,13 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> switchToUserMode() async {
-    if (!isAdmin) return;
+    if (!canAccessAdmin) return;
     await _setAdminUserMode(true);
     notifyListeners();
   }
 
   Future<void> switchToAdminMode() async {
-    if (!isAdmin) return;
+    if (!canAccessAdmin) return;
     await _setAdminUserMode(false);
     notifyListeners();
   }

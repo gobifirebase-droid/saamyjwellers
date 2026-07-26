@@ -23,7 +23,8 @@ class AuthService {
     return _users.snapshots().map((snap) {
       final list = snap.docs.map((d) => UserModel.fromMap(d.id, d.data())).toList()
         ..sort((a, b) {
-          if (a.isAdmin != b.isAdmin) return a.isAdmin ? -1 : 1;
+          final rank = a.role.index.compareTo(b.role.index);
+          if (rank != 0) return rank;
           return a.username.compareTo(b.username);
         });
       return list;
@@ -47,7 +48,7 @@ class AuthService {
     required String password,
     required String contact,
     String dob = '',
-    bool isAdmin = false,
+    UserRole role = UserRole.user,
   }) async {
     final normalized = username.trim().toLowerCase();
     if (normalized.isEmpty) throw Exception('Username is required.');
@@ -67,7 +68,7 @@ class AuthService {
       passwordAlgo: record.algo,
       dob: dob,
       contact: contact.trim(),
-      isAdmin: isAdmin,
+      role: role,
       createdAt: DateTime.now(),
     );
     await doc.set(user.toMap());
@@ -98,7 +99,7 @@ class AuthService {
       passwordAlgo: record.algo,
       dob: dob,
       contact: contact.trim(),
-      isAdmin: false,
+      role: UserRole.user,
       createdAt: DateTime.now(),
     );
 
@@ -156,7 +157,7 @@ class AuthService {
     required String password,
     required String contact,
     String dob = '',
-    required bool isAdmin,
+    required UserRole role,
   }) async {
     final normalized = username.trim().toLowerCase();
     if (normalized.isEmpty) throw Exception('Username is required.');
@@ -170,7 +171,8 @@ class AuthService {
       'username': normalized,
       'contact': contact.trim(),
       'dob': dob,
-      'isAdmin': isAdmin,
+      'role': role.code,
+      'isAdmin': role == UserRole.admin,
       'password': FieldValue.delete(),
     };
 
@@ -201,8 +203,14 @@ class AuthService {
     });
   }
 
-  Future<void> updateUserRole({required String userId, required bool isAdmin}) async {
-    await _users.doc(userId).update({'isAdmin': isAdmin});
+  Future<void> updateUserRole({
+    required String userId,
+    required UserRole role,
+  }) async {
+    await _users.doc(userId).update({
+      'role': role.code,
+      'isAdmin': role == UserRole.admin,
+    });
   }
 
   Future<void> deleteUser(String userId) async {

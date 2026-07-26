@@ -63,17 +63,32 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final user = context.watch<AuthController>().user;
+    final auth = context.watch<AuthController>();
+    final user = auth.user;
+    final canAccounting = auth.canViewAccounting;
+    final canUsers = auth.canManageUsers;
+
+    // Kick sales (or plain users) out if they somehow land here without access.
+    if (user != null && !auth.canAccessAdmin) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const CatalogScreen()),
+          (_) => false,
+        );
+      });
+    }
 
     final items = <_AdminAction>[
-      _AdminAction(
-        icon: Icons.account_balance_wallet_outlined,
-        title: 'Accounting',
-        subtitle: 'Daily sales & expenses',
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const AdminAccountingScreen()),
+      if (canAccounting)
+        _AdminAction(
+          icon: Icons.account_balance_wallet_outlined,
+          title: 'Accounting',
+          subtitle: 'Daily sales & expenses',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const AdminAccountingScreen()),
+          ),
         ),
-      ),
       _AdminAction(
         icon: Icons.storefront_outlined,
         title: 'Store control',
@@ -138,14 +153,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           MaterialPageRoute(builder: (_) => const AdminBannersScreen()),
         ),
       ),
-      _AdminAction(
-        icon: Icons.people_outline,
-        title: 'Users',
-        subtitle: 'Accounts & roles',
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const AdminUsersScreen()),
+      if (canUsers)
+        _AdminAction(
+          icon: Icons.people_outline,
+          title: 'Users',
+          subtitle: 'Accounts & roles',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const AdminUsersScreen()),
+          ),
         ),
-      ),
       _AdminAction(
         icon: Icons.currency_rupee,
         title: 'Live rates',
@@ -163,6 +179,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         ),
       ),
     ];
+
+    final panelTitle = auth.isSales ? 'Sales Panel' : 'Admin Panel';
+    final roleHint = user?.roleLabel ?? '';
 
     return Scaffold(
       backgroundColor: AppColors.cream,
@@ -199,7 +218,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Admin Panel',
+                              panelTitle,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.cinzel(
@@ -210,7 +229,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                               ),
                             ),
                             Text(
-                              user == null ? 'Saamy Jewellers' : 'Hi, ${user.name}',
+                              user == null
+                                  ? 'Saamy Jewellers'
+                                  : 'Hi, ${user.name}${roleHint.isEmpty ? '' : ' · $roleHint'}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: narrow ? 11 : 12),

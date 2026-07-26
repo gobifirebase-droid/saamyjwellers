@@ -38,6 +38,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
   String _metal = 'Gold';
   String _purity = ProductPurity.hallmark916;
   String _imageUrl = '';
+  bool _allowBuyWhenOffline = false;
   String _fullImageUrl = '';
   Uint8List? _pendingBytes;
   Uint8List? _fullImageBytes;
@@ -47,6 +48,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
   bool _saving = false;
   String _progressTitle = '';
   bool _progressDialogOpen = false;
+  Future<void>? _progressDialogFuture;
   final ValueNotifier<String> _progressTitleNotifier = ValueNotifier<String>('');
   final ValueNotifier<String> _progressSubtitleNotifier = ValueNotifier<String>('');
   bool _autoPrice = true;
@@ -76,6 +78,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
       _forAudience = ProductAudience.fromCode(p.forAudience).code;
       _bannerType = ProductBannerType.normalize(p.bannerType);
       _metal = p.metal;
+      _allowBuyWhenOffline = p.allowBuyWhenOffline;
       _purity = ProductPurity.normalize(p.purity, fallbackCarat: p.carat);
       _imageUrl = p.imageUrl;
       _fullImageUrl = p.fullImageUrl;
@@ -134,7 +137,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     _progressSubtitleNotifier.value = subtitle;
     if (_progressDialogOpen) return;
     _progressDialogOpen = true;
-    showDialog<void>(
+    _progressDialogFuture = showDialog<void>(
       context: context,
       barrierDismissible: false,
       useRootNavigator: true,
@@ -189,6 +192,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
       },
     ).whenComplete(() {
       _progressDialogOpen = false;
+      _progressDialogFuture = null;
     });
   }
 
@@ -203,13 +207,27 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
   }
 
   Future<void> _dismissProgress() async {
-    if (!_progressDialogOpen) return;
-    if (mounted) {
-      Navigator.of(context, rootNavigator: true).pop();
-    }
-    // Let the dialog route finish teardown before disposing listeners / page.
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    if (!_progressDialogOpen && _progressDialogFuture == null) return;
+
+    // Let a just-scheduled showDialog push its route before we pop.
     await WidgetsBinding.instance.endOfFrame;
+    await Future<void>.delayed(const Duration(milliseconds: 16));
+
+    if (mounted && _progressDialogOpen) {
+      final nav = Navigator.of(context, rootNavigator: true);
+      if (nav.canPop()) {
+        nav.pop();
+      }
+    }
+
+    final pending = _progressDialogFuture;
+    if (pending != null) {
+      try {
+        await pending.timeout(const Duration(seconds: 2));
+      } catch (_) {
+        // Dialog already gone or stuck; continue so the form can close.
+      }
+    }
   }
 
   Future<void> _pickImage() async {
@@ -373,14 +391,21 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _saving = true);
-    _showProgress(title: 'Saving product…', subtitle: 'Preparing product details.');
-    await _yieldForUi();
+
+    final hasNewCatalog = _pendingBytes != null;
+    final hasNewFull = _fullImageBytes != null;
+    final imagesChanging = hasNewCatalog || hasNewFull;
+    // Text-only edits are fast; a progress dialog often races and sticks.
+    final useProgress = imagesChanging || !_isEdit;
+
+    if (useProgress) {
+      _showProgress(title: 'Saving product…', subtitle: 'Preparing product details.');
+      await _yieldForUi();
+    }
 
     try {
       var imageUrl = _imageUrl;
       var fullImageUrl = _fullImageUrl;
-      final hasNewCatalog = _pendingBytes != null;
-      final hasNewFull = _fullImageBytes != null;
 
       if (hasNewCatalog) {
         _updateProgress(
@@ -394,6 +419,9 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
         imageUrl = await uploadPickedImage(bytes: bytes) ?? imageUrl;
       }
 
+      // New catalog with no full image yet → reuse catalog as full preview.
+      final seedFullFromCatalog =
+          hasNewCatalog && !hasNewFull && fullImageUrl.trim().isEmpty;
       if (hasNewFull) {
         _updateProgress(
           title: 'Uploading full image…',
@@ -404,15 +432,19 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
         _updateProgress(title: 'Uploading full image…', subtitle: 'Writing full photo…');
         await _yieldForUi();
         fullImageUrl = await uploadPickedImage(bytes: fullBytes) ?? fullImageUrl;
-      } else if (hasNewCatalog && fullImageUrl.trim().isEmpty) {
+      } else if (seedFullFromCatalog) {
         fullImageUrl = imageUrl;
       }
 
-      _updateProgress(
-        title: _isEdit ? 'Updating product…' : 'Saving product…',
-        subtitle: 'Writing product to the catalog.',
-      );
-      await _yieldForUi();
+      if (useProgress) {
+        _updateProgress(
+          title: _isEdit ? 'Updating product…' : 'Saving product…',
+          subtitle: imagesChanging || seedFullFromCatalog
+              ? 'Writing product to the catalog.'
+              : 'Saving details (photos unchanged).',
+        );
+        await _yieldForUi();
+      }
 
       final product = ProductModel(
         id: widget.product?.id ?? '',
@@ -433,10 +465,40 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
         imageEmoji: widget.product?.imageEmoji ?? '💎',
         bannerType: _bannerType,
         hoverLikePreview: widget.product?.hoverLikePreview ?? false,
+        allowBuyWhenOffline: _allowBuyWhenOffline,
       );
 
+      // Text-only edit: leave the form immediately so a products-list rebuild
+      // cannot freeze the saving spinner on screen.
+      if (_isEdit && !imagesChanging && !seedFullFromCatalog) {
+        final messenger = ScaffoldMessenger.of(context);
+        Navigator.of(context).pop(true);
+        try {
+          await _productRepo.updateProduct(
+            product,
+            includeCatalogImage: false,
+            includeFullImage: false,
+            onlyChangedFrom: widget.product,
+          );
+          messenger.showSnackBar(const SnackBar(content: Text('Product updated')));
+        } catch (e) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(e.toString().replaceFirst('Exception: ', '')),
+              backgroundColor: Colors.red.shade700,
+            ),
+          );
+        }
+        return;
+      }
+
       if (_isEdit) {
-        await _productRepo.updateProduct(product);
+        await _productRepo.updateProduct(
+          product,
+          includeCatalogImage: hasNewCatalog,
+          includeFullImage: hasNewFull || seedFullFromCatalog,
+          onlyChangedFrom: widget.product,
+        );
       } else {
         final rates = _lastRates ?? await _rateRepo.getRates();
         await _productRepo.createProduct(product, rates);
@@ -994,6 +1056,20 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                 ),
               ),
               const SizedBox(height: 12),
+              Material(
+                color: Colors.transparent,
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Allow buy (product flag)'),
+                  subtitle: const Text(
+                    'Used when Store control → “Apply product Buy / Enquire override” is ON. '
+                    'ON = Buy, OFF = Enquire. Ignored when override is OFF '
+                    '(then the store online/offline switch applies to every product).',
+                  ),
+                  value: _allowBuyWhenOffline,
+                  onChanged: (v) => setState(() => _allowBuyWhenOffline = v),
+                ),
+              ),
               Material(
                 color: Colors.transparent,
                 child: SwitchListTile(
