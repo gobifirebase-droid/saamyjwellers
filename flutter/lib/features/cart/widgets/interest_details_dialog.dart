@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:sammy_jewellers/core/theme/app_theme.dart';
+import 'package:sammy_jewellers/core/widgets/customer_form_chrome.dart';
+import 'package:sammy_jewellers/core/widgets/keyboard_aware_dialog_shell.dart';
 
 /// Contact details collected before submitting an offline / enquiry-mode
 /// interest for everything in the cart.
@@ -91,95 +94,114 @@ class _InterestDetailsDialogState extends State<_InterestDetailsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(
-        'Your details',
-        style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
-      ),
-      content: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Online ordering is currently off. Leave your details and we will contact you about the products in your cart.',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.black54,
-                  height: 1.35,
+    return KeyboardAwareDialogShell(
+      child: Dialog(
+        insetPadding: EdgeInsets.zero,
+        backgroundColor: AppColors.cream,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const CustomerFormHeader(
+                  title: 'Your details',
+                  subtitle: 'Our sales team will contact you about your cart',
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _nameCtrl,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'Name *',
-                  prefixIcon: Icon(Icons.person_outline),
+                const SizedBox(height: 10),
+                const CustomerFormBanner(
+                  icon: Icons.info_outline,
+                  message:
+                      'Online ordering is paused. Leave your details and we’ll follow up.',
                 ),
-                validator: (v) =>
-                    (v?.trim().isEmpty ?? true) ? 'Enter your name' : null,
-              ),
-              const SizedBox(height: 10),
-              TextFormField(
-                controller: _mobileCtrl,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  labelText: 'Mobile number *',
-                  prefixIcon: Icon(Icons.phone_outlined),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _nameCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.next,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
+                  decoration: customerFormDecoration(label: 'Name *'),
+                  validator: (v) =>
+                      (v?.trim().isEmpty ?? true) ? 'Enter your name' : null,
                 ),
-                validator: (v) {
-                  final t = v?.trim() ?? '';
-                  if (t.isEmpty) return 'Enter mobile number';
-                  if (t.length < 10) return 'Enter a valid mobile number';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 10),
-              TextFormField(
-                controller: _emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
-                  labelText: 'Email (optional)',
-                  prefixIcon: Icon(Icons.email_outlined),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _mobileCtrl,
+                  keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.next,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
+                  decoration:
+                      customerFormDecoration(label: 'Mobile number *'),
+                  validator: (v) {
+                    final t = v?.trim() ?? '';
+                    if (t.isEmpty) return 'Enter mobile number';
+                    if (t.length < 10) return 'Enter a valid mobile number';
+                    return null;
+                  },
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextFormField(
-                controller: _cityCtrl,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'City *',
-                  prefixIcon: Icon(Icons.location_city_outlined),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
+                  decoration:
+                      customerFormDecoration(label: 'Email (optional)'),
                 ),
-                validator: (v) =>
-                    (v?.trim().isEmpty ?? true) ? 'Enter city' : null,
-              ),
-              const SizedBox(height: 10),
-              TextFormField(
-                controller: _notesCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Notes (optional)',
-                  prefixIcon: Icon(Icons.notes_outlined),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _cityCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.next,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
+                  decoration: customerFormDecoration(label: 'City *'),
+                  validator: (v) =>
+                      (v?.trim().isEmpty ?? true) ? 'Enter city' : null,
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _notesCtrl,
+                  minLines: 2,
+                  maxLines: 2,
+                  textInputAction: TextInputAction.done,
+                  scrollPadding: const EdgeInsets.only(bottom: 140),
+                  onFieldSubmitted: (_) => _submit(),
+                  decoration: customerFormDecoration(
+                    label: 'Notes (optional)',
+                    alignLabelWithHint: true,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton(
+                        onPressed: _submit,
+                        child: Text(
+                          'Submit',
+                          style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        ElevatedButton(
-          onPressed: _submit,
-          child: const Text('Submit'),
-        ),
-      ],
     );
   }
 }

@@ -37,9 +37,9 @@ class HomeBannersSection extends StatelessWidget {
   }
 }
 
-/// Shown instead of the category filter bar while browsing products linked
-/// to a tapped banner (e.g. "Best Sellers"). Lets the customer return to
-/// the full catalog.
+/// Shown above the category filter bar while browsing products linked
+/// to a tapped banner (e.g. "Best Sellers"). Category chips, Filter, and
+/// Sort stay available inside the collection.
 class BannerFilterRibbon extends StatelessWidget {
   const BannerFilterRibbon({
     super.key,

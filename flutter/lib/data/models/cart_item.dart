@@ -100,6 +100,45 @@ class OrderItem {
   }
 }
 
+/// Status values for online cart checkout orders.
+class OrderStatus {
+  const OrderStatus._();
+
+  static const placed = 'placed';
+  static const confirmed = 'confirmed';
+  static const shipped = 'shipped';
+  static const delivered = 'delivered';
+  static const cancelled = 'cancelled';
+
+  static const all = [placed, confirmed, shipped, delivered, cancelled];
+
+  /// Active pipeline — shown on the main Orders page.
+  static const current = [placed, confirmed, shipped];
+
+  /// Finished — shown in Order History.
+  static const history = [delivered, cancelled];
+
+  static bool isHistory(String? status) => history.contains(status ?? '');
+
+  static bool isCurrent(String? status) => !isHistory(status);
+
+  static String label(String? status) {
+    switch (status) {
+      case confirmed:
+        return 'Confirmed';
+      case shipped:
+        return 'Shipped';
+      case delivered:
+        return 'Delivered';
+      case cancelled:
+        return 'Cancelled';
+      case placed:
+      default:
+        return 'Placed';
+    }
+  }
+}
+
 /// A placed customer order (online mode).
 class OrderModel {
   final String id;

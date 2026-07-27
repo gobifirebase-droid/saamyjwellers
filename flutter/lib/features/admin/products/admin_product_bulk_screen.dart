@@ -4,6 +4,8 @@ import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
 import 'package:sammy_jewellers/data/repositories/product_repository.dart';
 import 'package:sammy_jewellers/data/repositories/rate_repository.dart';
+import 'package:sammy_jewellers/data/repositories/banner_repository.dart';
+import 'package:sammy_jewellers/features/admin/banners/banner_type_dropdown.dart';
 
 class AdminProductBulkScreen extends StatefulWidget {
   const AdminProductBulkScreen({super.key});
@@ -15,17 +17,22 @@ class AdminProductBulkScreen extends StatefulWidget {
 class _AdminProductBulkScreenState extends State<AdminProductBulkScreen> {
   final _productRepo = ProductRepository();
   final _rateRepo = RateRepository();
+  final _bannerRepo = BannerRepository();
   final _wastageCtrl = TextEditingController();
   final _makingCtrl = TextEditingController();
   final _discountCtrl = TextEditingController();
 
   String _filterCategory = 'All';
   String _filterBanner = 'All';
+  String _filterAudience = 'All';
   String _editCategory = ProductCatalog.adminCategories.first;
   String _editBanner = ProductBannerType.normal;
   String _editAudience = ProductAudience.both.code;
   String _editPurity = ProductPurity.hallmark916;
   bool? _editInStock;
+
+  List<String> _bannerFilterItems = const ['All', ...ProductBannerType.productChoices];
+  List<String> _bannerEditItems = ProductBannerType.productChoices;
 
   bool _applyCategory = false;
   bool _applyBanner = false;
@@ -43,7 +50,32 @@ class _AdminProductBulkScreenState extends State<AdminProductBulkScreen> {
   @override
   void initState() {
     super.initState();
+    _loadBannerTypes();
     _refreshCount();
+  }
+
+  Future<void> _loadBannerTypes() async {
+    try {
+      final live = await _bannerRepo.fetchDistinctTypes();
+      if (!mounted) return;
+      final merged = ProductBannerType.mergeChoices(
+        liveTypes: live,
+        includeNormal: true,
+        ensureIncluded: _editBanner,
+      );
+      setState(() {
+        _bannerEditItems = merged;
+        _bannerFilterItems = ['All', ...merged];
+        if (!_bannerFilterItems.contains(_filterBanner)) {
+          _filterBanner = 'All';
+        }
+        if (!_bannerEditItems.contains(_editBanner)) {
+          _editBanner = ProductBannerType.normal;
+        }
+      });
+    } catch (_) {
+      // Keep defaults.
+    }
   }
 
   @override
@@ -59,6 +91,7 @@ class _AdminProductBulkScreenState extends State<AdminProductBulkScreen> {
     final count = await _productRepo.countProductsMatching(
       category: _filterCategory,
       bannerType: _filterBanner,
+      forAudience: _filterAudience,
     );
     if (!mounted) return;
     setState(() {
@@ -170,6 +203,7 @@ class _AdminProductBulkScreenState extends State<AdminProductBulkScreen> {
       final updated = await _productRepo.bulkUpdateProductsMatching(
         category: _filterCategory,
         bannerType: _filterBanner,
+        forAudience: _filterAudience,
         patch: patch,
         rates: rates,
       );
@@ -200,6 +234,7 @@ class _AdminProductBulkScreenState extends State<AdminProductBulkScreen> {
       final deleted = await _productRepo.deleteProductsMatching(
         category: _filterCategory,
         bannerType: _filterBanner,
+        forAudience: _filterAudience,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Deleted $deleted product(s)')));
@@ -262,9 +297,26 @@ class _AdminProductBulkScreenState extends State<AdminProductBulkScreen> {
                     _dropdown(
                       label: 'Banner type',
                       value: _filterBanner,
-                      items: const ['All', ...ProductBannerType.productChoices],
+                      items: _bannerFilterItems,
                       onChanged: (v) {
                         setState(() => _filterBanner = v!);
+                        _refreshCount();
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    _dropdown(
+                      label: 'For (audience)',
+                      value: _filterAudience,
+                      items: [
+                        'All',
+                        ...ProductAudience.values.map((a) => a.code),
+                      ],
+                      labels: {
+                        'All': 'All',
+                        for (final a in ProductAudience.values) a.code: a.label,
+                      },
+                      onChanged: (v) {
+                        setState(() => _filterAudience = v!);
                         _refreshCount();
                       },
                     ),
@@ -295,11 +347,10 @@ class _AdminProductBulkScreenState extends State<AdminProductBulkScreen> {
                       'Change banner type',
                       _applyBanner,
                       (v) => setState(() => _applyBanner = v),
-                      _dropdown(
-                        label: 'New banner type',
+                      BannerTypeDropdownField(
                         value: _editBanner,
-                        items: ProductBannerType.productChoices,
-                        onChanged: (v) => setState(() => _editBanner = v!),
+                        helperText: null,
+                        onChanged: (v) => setState(() => _editBanner = v),
                       ),
                     ),
                     _checkField(

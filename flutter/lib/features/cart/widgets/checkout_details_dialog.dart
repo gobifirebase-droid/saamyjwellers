@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:sammy_jewellers/core/theme/app_theme.dart';
+import 'package:sammy_jewellers/core/widgets/customer_form_chrome.dart';
+import 'package:sammy_jewellers/core/widgets/keyboard_aware_dialog_shell.dart';
 
 /// Delivery details collected before placing an online (pay-at-store) order.
 class CheckoutDetails {
@@ -77,123 +79,132 @@ class _CheckoutDetailsDialogState extends State<_CheckoutDetailsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(
-        'Delivery details',
-        style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
-      ),
-      content: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.softGoldBg,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: AppColors.gold.withValues(alpha: 0.5),
-                  ),
+    return KeyboardAwareDialogShell(
+      child: Dialog(
+        insetPadding: EdgeInsets.zero,
+        backgroundColor: AppColors.cream,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const CustomerFormHeader(
+                  title: 'Delivery details',
+                  subtitle: 'We’ll prepare your order for store pickup',
                 ),
-                child: Row(
+                const SizedBox(height: 10),
+                const CustomerFormBanner(
+                  icon: Icons.storefront_outlined,
+                  message:
+                      'Pay at store — settle when you visit. No online payment.',
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _mobileCtrl,
+                  keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.next,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
+                  decoration:
+                      customerFormDecoration(label: 'Mobile number *'),
+                  validator: (v) {
+                    final t = v?.trim() ?? '';
+                    if (t.isEmpty) return 'Enter mobile number';
+                    if (t.length < 10) return 'Enter a valid mobile number';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _addressCtrl,
+                  minLines: 2,
+                  maxLines: 2,
+                  textCapitalization: TextCapitalization.sentences,
+                  textInputAction: TextInputAction.next,
+                  scrollPadding: const EdgeInsets.only(bottom: 140),
+                  decoration: customerFormDecoration(
+                    label: 'Delivery address *',
+                    alignLabelWithHint: true,
+                  ),
+                  validator: (v) {
+                    if (v == null || v.trim().isEmpty) return 'Enter address';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(
-                      Icons.storefront_outlined,
-                      color: AppColors.deepGold,
+                    Expanded(
+                      flex: 3,
+                      child: TextFormField(
+                        controller: _cityCtrl,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.next,
+                        scrollPadding: const EdgeInsets.only(bottom: 120),
+                        decoration: customerFormDecoration(label: 'City *'),
+                        validator: (v) {
+                          if (v == null || v.trim().isEmpty) {
+                            return 'Enter city';
+                          }
+                          return null;
+                        },
+                      ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        'Payment: Pay at store\n'
-                        'No online payment — settle when you visit.',
-                        style: GoogleFonts.cinzel(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.charcoal,
-                          height: 1.35,
+                      flex: 2,
+                      child: TextFormField(
+                        controller: _pincodeCtrl,
+                        keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.done,
+                        scrollPadding: const EdgeInsets.only(bottom: 120),
+                        onFieldSubmitted: (_) => _submit(),
+                        decoration:
+                            customerFormDecoration(label: 'Pincode *'),
+                        validator: (v) {
+                          final t = v?.trim() ?? '';
+                          if (t.isEmpty) return 'Required';
+                          if (!RegExp(r'^\d{6}$').hasMatch(t)) {
+                            return '6 digits';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton(
+                        onPressed: _submit,
+                        child: Text(
+                          'Place order',
+                          style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
                         ),
                       ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: _mobileCtrl,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  labelText: 'Mobile number *',
-                  prefixIcon: Icon(Icons.phone_outlined),
-                ),
-                validator: (v) {
-                  final t = v?.trim() ?? '';
-                  if (t.isEmpty) return 'Enter mobile number';
-                  if (t.length < 10) return 'Enter a valid mobile number';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _addressCtrl,
-                maxLines: 3,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  labelText: 'Delivery / contact address *',
-                  alignLabelWithHint: true,
-                  prefixIcon: Icon(Icons.location_on_outlined),
-                ),
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return 'Enter address';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _cityCtrl,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'City *',
-                  prefixIcon: Icon(Icons.location_city_outlined),
-                ),
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return 'Enter city';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _pincodeCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Pincode *',
-                  prefixIcon: Icon(Icons.pin_outlined),
-                ),
-                validator: (v) {
-                  final t = v?.trim() ?? '';
-                  if (t.isEmpty) return 'Enter pincode';
-                  if (!RegExp(r'^\d{6}$').hasMatch(t)) {
-                    return 'Enter a valid 6-digit pincode';
-                  }
-                  return null;
-                },
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        ElevatedButton(
-          onPressed: _submit,
-          child: const Text('Place order'),
-        ),
-      ],
     );
   }
 }

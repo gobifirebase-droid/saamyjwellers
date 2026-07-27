@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
 import 'package:sammy_jewellers/data/models/soft_delete.dart';
+import 'package:sammy_jewellers/data/repositories/banner_repository.dart';
 import 'package:sammy_jewellers/features/catalog/catalog_filters.dart';
 
 /// Opens the weight / audience / banner-type / product-ID / buy-mode filter
@@ -81,6 +82,7 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
   late String? _audience;
   late bool? _buyMode;
   late final TextEditingController _productIdCtrl;
+  List<String> _bannerChoices = ProductBannerType.bannerChoices;
 
   @override
   void initState() {
@@ -90,6 +92,23 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
     _audience = widget.initialAudience;
     _buyMode = widget.initialBuyMode;
     _productIdCtrl = TextEditingController(text: widget.initialProductIdDigits);
+    _loadBannerTypes();
+  }
+
+  Future<void> _loadBannerTypes() async {
+    try {
+      final live = await BannerRepository().fetchDistinctTypes();
+      if (!mounted) return;
+      setState(() {
+        _bannerChoices = ProductBannerType.mergeChoices(
+          liveTypes: live,
+          includeNormal: false,
+          ensureIncluded: _bannerType,
+        );
+      });
+    } catch (_) {
+      // Keep defaults.
+    }
   }
 
   @override
@@ -342,7 +361,7 @@ class _CatalogFiltersSheetState extends State<_CatalogFiltersSheet> {
                         widget.onBannerTypeChanged(null);
                       },
                     ),
-                    for (final type in ProductBannerType.bannerChoices)
+                    for (final type in _bannerChoices)
                       _filterChip(
                         label: type,
                         selected: _bannerType == type,

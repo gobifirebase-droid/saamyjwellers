@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
+import 'package:sammy_jewellers/core/widgets/keyboard_aware_dialog_shell.dart';
 import 'package:sammy_jewellers/data/models/accounting_models.dart';
 import 'package:sammy_jewellers/data/repositories/accounting_repository.dart';
 import 'package:sammy_jewellers/features/admin/accounting/admin_accounting_history_screen.dart';
@@ -21,6 +22,8 @@ class AdminAccountingScreen extends StatefulWidget {
 class _AdminAccountingScreenState extends State<AdminAccountingScreen> with SingleTickerProviderStateMixin {
   final _repo = AccountingRepository();
   final _openingCtrl = TextEditingController();
+  final _openingFocus = FocusNode();
+  final _openingFieldKey = GlobalKey();
   final _currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
   final _dateFmt = DateFormat('dd MMM yyyy');
   late final TabController _tabController;
@@ -29,11 +32,28 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _openingFocus.addListener(_onOpeningFocus);
     _repo.ensureTodaySession();
+  }
+
+  void _onOpeningFocus() {
+    if (!_openingFocus.hasFocus) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _openingFieldKey.currentContext;
+      if (ctx == null || !mounted) return;
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.15,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+      );
+    });
   }
 
   @override
   void dispose() {
+    _openingFocus.removeListener(_onOpeningFocus);
+    _openingFocus.dispose();
     _tabController.dispose();
     _openingCtrl.dispose();
     super.dispose();
@@ -225,16 +245,17 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
             builder: (context, constraints) {
               final landscape =
                   MediaQuery.orientationOf(context) == Orientation.landscape;
+              final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
 
-              // Compact summary always — keep opening balance on-screen (no
-              // height-capped scroll that hides it under the stale-session banner).
               final openingRow = Row(
+                key: _openingFieldKey,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
                     flex: 3,
                     child: TextField(
                       controller: _openingCtrl,
+                      focusNode: _openingFocus,
                       keyboardType: TextInputType.number,
                       style: const TextStyle(fontSize: 13),
                       decoration: InputDecoration(
@@ -315,46 +336,49 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
                   ),
                   tabs: [
                     Tab(
-                      height: 36,
+                      height: landscape ? 30 : 36,
                       text: 'Sales (${day.sales.length})',
                     ),
                     Tab(
-                      height: 36,
+                      height: landscape ? 30 : 36,
                       text: 'Expenses (${day.expenses.length})',
                     ),
                   ],
                 ),
               );
 
-              return Padding(
-                padding: EdgeInsets.fromLTRB(12, landscape ? 4 : 6, 12, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (!isToday)
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 4),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.orange.shade50,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.orange.shade200),
-                        ),
-                        child: Text(
-                          'Session: $dayLabel — close before starting today.',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: Colors.orange.shade900,
-                          ),
+              // When keyboard is open, keep only opening field so the UI fits.
+              final topChrome = Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!isToday && !keyboardOpen)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.orange.shade200),
+                      ),
+                      child: Text(
+                        'Session: $dayLabel — close before starting today.',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: Colors.orange.shade900,
                         ),
                       ),
-                    _AccountingDateTimeHeader(compact: true),
+                    ),
+                  if (!keyboardOpen && !landscape) ...[
+                    const _AccountingDateTimeHeader(compact: true),
                     const SizedBox(height: 4),
+                  ],
+                  if (!keyboardOpen) ...[
                     _SummaryCard(
                       currency: _currency,
                       opening: day.openingBalance,
@@ -362,19 +386,39 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
                       totalExpenses: day.totalExpenses,
                       expectedClosing: day.expectedClosing,
                       compact: true,
+                      singleRow: landscape,
                     ),
-                    const SizedBox(height: 4),
-                    openingRow,
-                    const SizedBox(height: 4),
+                    SizedBox(height: landscape ? 2 : 4),
+                  ],
+                  openingRow,
+                ],
+              );
+
+              return Padding(
+                padding: EdgeInsets.fromLTRB(12, landscape ? 4 : 6, 12, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Flexible(
+                      flex: keyboardOpen ? 2 : (landscape ? 3 : 4),
+                      child: SingleChildScrollView(
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        child: topChrome,
+                      ),
+                    ),
+                    SizedBox(height: landscape ? 2 : 4),
                     tabs,
-                    const SizedBox(height: 4),
+                    SizedBox(height: landscape ? 2 : 4),
                     Expanded(
+                      flex: keyboardOpen ? 5 : (landscape ? 5 : 6),
                       child: TabBarView(
                         controller: _tabController,
                         children: [
                           _SalesTab(
                             sales: day.sales,
                             currency: _currency,
+                            compact: landscape || keyboardOpen,
                             onAdd: _addSale,
                             onEdit: _editSale,
                             onDelete: (id) => _repo.deleteSale(id),
@@ -382,6 +426,7 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
                           _ExpensesTab(
                             expenses: day.expenses,
                             currency: _currency,
+                            compact: landscape || keyboardOpen,
                             onAdd: _addExpense,
                             onDelete: (id) => _repo.deleteExpense(id),
                           ),
@@ -395,7 +440,9 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
           );
         },
       ),
-      bottomNavigationBar: SafeArea(
+      bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+          ? null
+          : SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
             final landscape =
@@ -562,6 +609,7 @@ class _SalesTab extends StatelessWidget {
     required this.onAdd,
     required this.onEdit,
     required this.onDelete,
+    this.compact = false,
   });
 
   final List<AccountingSale> sales;
@@ -569,6 +617,7 @@ class _SalesTab extends StatelessWidget {
   final VoidCallback onAdd;
   final void Function(AccountingSale sale) onEdit;
   final void Function(String id) onDelete;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -584,12 +633,12 @@ class _SalesTab extends StatelessWidget {
               foregroundColor: AppColors.deepGold,
               backgroundColor: AppColors.champagne,
               visualDensity: VisualDensity.compact,
-              minimumSize: const Size(0, 36),
+              minimumSize: Size(0, compact ? 32 : 36),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
           ),
         ),
-        const SizedBox(height: 4),
+        SizedBox(height: compact ? 2 : 4),
         Expanded(
           child: sales.isEmpty
               ? const _EmptyHint(text: 'No sales recorded today')
@@ -618,12 +667,14 @@ class _ExpensesTab extends StatelessWidget {
     required this.currency,
     required this.onAdd,
     required this.onDelete,
+    this.compact = false,
   });
 
   final List<AccountingExpense> expenses;
   final NumberFormat currency;
   final VoidCallback onAdd;
   final void Function(String id) onDelete;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -639,12 +690,12 @@ class _ExpensesTab extends StatelessWidget {
               foregroundColor: Colors.red.shade800,
               backgroundColor: Colors.red.shade50,
               visualDensity: VisualDensity.compact,
-              minimumSize: const Size(0, 36),
+              minimumSize: Size(0, compact ? 32 : 36),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
           ),
         ),
-        const SizedBox(height: 4),
+        SizedBox(height: compact ? 2 : 4),
         Expanded(
           child: expenses.isEmpty
               ? const _EmptyHint(text: 'No expenses recorded today')
@@ -670,6 +721,7 @@ class _SummaryCard extends StatelessWidget {
     required this.totalExpenses,
     required this.expectedClosing,
     this.compact = false,
+    this.singleRow = false,
   });
 
   final NumberFormat currency;
@@ -678,6 +730,7 @@ class _SummaryCard extends StatelessWidget {
   final double totalExpenses;
   final double expectedClosing;
   final bool compact;
+  final bool singleRow;
 
   @override
   Widget build(BuildContext context) {
@@ -708,43 +761,52 @@ class _SummaryCard extends StatelessWidget {
     ];
 
     return Container(
-      padding: EdgeInsets.all(compact ? 8 : 12),
+      padding: EdgeInsets.all(compact ? (singleRow ? 6 : 8) : 12),
       decoration: BoxDecoration(
         color: AppColors.ivory,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.gold.withValues(alpha: 0.32)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(child: tiles[0]),
-              SizedBox(width: compact ? 6 : 8),
-              Expanded(child: tiles[1]),
-            ],
-          ),
-          SizedBox(height: compact ? 6 : 8),
-          Row(
-            children: [
-              Expanded(child: tiles[2]),
-              SizedBox(width: compact ? 6 : 8),
-              Expanded(child: tiles[3]),
-            ],
-          ),
-          if (!compact) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Opening + Sales − Expenses',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 11,
-                color: Colors.black.withValues(alpha: 0.45),
-              ),
+      child: singleRow
+          ? Row(
+              children: [
+                for (var i = 0; i < tiles.length; i++) ...[
+                  if (i > 0) SizedBox(width: compact ? 4 : 8),
+                  Expanded(child: tiles[i]),
+                ],
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: tiles[0]),
+                    SizedBox(width: compact ? 6 : 8),
+                    Expanded(child: tiles[1]),
+                  ],
+                ),
+                SizedBox(height: compact ? 6 : 8),
+                Row(
+                  children: [
+                    Expanded(child: tiles[2]),
+                    SizedBox(width: compact ? 6 : 8),
+                    Expanded(child: tiles[3]),
+                  ],
+                ),
+                if (!compact) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Opening + Sales − Expenses',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.black.withValues(alpha: 0.45),
+                    ),
+                  ),
+                ],
+              ],
             ),
-          ],
-        ],
-      ),
     );
   }
 }
@@ -785,22 +847,27 @@ class _MetricTile extends StatelessWidget {
         children: [
           Text(
             label.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: compact ? 9 : 10,
+              fontSize: compact ? 8 : 10,
               letterSpacing: 0.4,
               fontWeight: FontWeight.w700,
               color: Colors.black.withValues(alpha: 0.45),
             ),
           ),
           SizedBox(height: compact ? 2 : 4),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: compact ? 13 : 15,
-              fontWeight: emphasize ? FontWeight.w900 : FontWeight.w800,
-              color: valueColor ?? AppColors.charcoal,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: compact ? 12 : 15,
+                fontWeight: emphasize ? FontWeight.w900 : FontWeight.w800,
+                color: valueColor ?? AppColors.charcoal,
+              ),
             ),
           ),
         ],
@@ -816,22 +883,31 @@ class _EmptyHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.inbox_outlined, size: 36, color: AppColors.gold.withValues(alpha: 0.7)),
-            const SizedBox(height: 10),
-            Text(
-              text,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.black54, fontSize: 13, height: 1.35),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.inbox_outlined, size: 36, color: AppColors.gold.withValues(alpha: 0.7)),
+                    const SizedBox(height: 10),
+                    Text(
+                      text,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.black54, fontSize: 13, height: 1.35),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -966,66 +1042,93 @@ class _SaleFormDialogState extends State<_SaleFormDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(_isEdit ? 'Edit sale' : 'Add sale'),
-      content: Form(
-        key: _formKey,
+    return KeyboardAwareDialogShell(
+      child: Dialog(
+        insetPadding: EdgeInsets.zero,
+        backgroundColor: AppColors.cream,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: _customerCtrl,
-                decoration: const InputDecoration(labelText: 'Customer name *'),
-                validator: (v) => (v?.trim().isEmpty ?? true) ? 'Required' : null,
-              ),
-              TextFormField(
-                controller: _productCtrl,
-                decoration: const InputDecoration(labelText: 'Product name *'),
-                validator: (v) => (v?.trim().isEmpty ?? true) ? 'Required' : null,
-              ),
-              TextFormField(
-                controller: _weightCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Weight (g) *'),
-                validator: (v) {
-                  final n = double.tryParse(v ?? '');
-                  if (n == null || n <= 0) return 'Enter weight';
-                  return null;
-                },
-              ),
-              TextFormField(
-                controller: _amountCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Amount (₹) *'),
-                validator: (v) {
-                  final n = double.tryParse(v ?? '');
-                  if (n == null || n < 0) return 'Enter amount';
-                  return null;
-                },
-              ),
-            ],
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _isEdit ? 'Edit sale' : 'Add sale',
+                  style: GoogleFonts.cinzel(fontWeight: FontWeight.w700, fontSize: 18),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _customerCtrl,
+                  decoration: const InputDecoration(labelText: 'Customer name *', isDense: true),
+                  validator: (v) => (v?.trim().isEmpty ?? true) ? 'Required' : null,
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _productCtrl,
+                  decoration: const InputDecoration(labelText: 'Product name *', isDense: true),
+                  validator: (v) => (v?.trim().isEmpty ?? true) ? 'Required' : null,
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _weightCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Weight (g) *', isDense: true),
+                  validator: (v) {
+                    final n = double.tryParse(v ?? '');
+                    if (n == null || n <= 0) return 'Enter weight';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _amountCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Amount (₹) *', isDense: true),
+                  validator: (v) {
+                    final n = double.tryParse(v ?? '');
+                    if (n == null || n < 0) return 'Enter amount';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () {
+                          if (!(_formKey.currentState?.validate() ?? false)) return;
+                          Navigator.pop(
+                            context,
+                            _SaleFormResult(
+                              customer: _customerCtrl.text.trim(),
+                              product: _productCtrl.text.trim(),
+                              weight: double.parse(_weightCtrl.text),
+                              amount: double.parse(_amountCtrl.text),
+                            ),
+                          );
+                        },
+                        style: FilledButton.styleFrom(backgroundColor: AppColors.deepGold),
+                        child: Text(_isEdit ? 'Save' : 'Add'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () {
-            if (!(_formKey.currentState?.validate() ?? false)) return;
-            Navigator.pop(
-              context,
-              _SaleFormResult(
-                customer: _customerCtrl.text.trim(),
-                product: _productCtrl.text.trim(),
-                weight: double.parse(_weightCtrl.text),
-                amount: double.parse(_amountCtrl.text),
-              ),
-            );
-          },
-          child: Text(_isEdit ? 'Save' : 'Add'),
-        ),
-      ],
     );
   }
 }
@@ -1058,44 +1161,74 @@ class _ExpenseFormDialogState extends State<_ExpenseFormDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Add expense'),
-      content: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextFormField(
-              controller: _descCtrl,
-              decoration: const InputDecoration(labelText: 'Expense description *'),
-              validator: (v) => (v?.trim().isEmpty ?? true) ? 'Required' : null,
+    return KeyboardAwareDialogShell(
+      child: Dialog(
+        insetPadding: EdgeInsets.zero,
+        backgroundColor: AppColors.cream,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Add expense',
+                  style: GoogleFonts.cinzel(fontWeight: FontWeight.w700, fontSize: 18),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _descCtrl,
+                  decoration: const InputDecoration(labelText: 'Expense description *', isDense: true),
+                  validator: (v) => (v?.trim().isEmpty ?? true) ? 'Required' : null,
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  controller: _amountCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Amount spent (₹) *', isDense: true),
+                  validator: (v) {
+                    final n = double.tryParse(v ?? '');
+                    if (n == null || n <= 0) return 'Enter amount';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () {
+                          if (!(_formKey.currentState?.validate() ?? false)) return;
+                          Navigator.pop(
+                            context,
+                            _ExpenseFormResult(
+                              description: _descCtrl.text.trim(),
+                              amount: double.parse(_amountCtrl.text),
+                            ),
+                          );
+                        },
+                        style: FilledButton.styleFrom(backgroundColor: AppColors.deepGold),
+                        child: const Text('Add'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-            TextFormField(
-              controller: _amountCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Amount spent (₹) *'),
-              validator: (v) {
-                final n = double.tryParse(v ?? '');
-                if (n == null || n <= 0) return 'Enter amount';
-                return null;
-              },
-            ),
-          ],
+          ),
         ),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () {
-            if (!(_formKey.currentState?.validate() ?? false)) return;
-            Navigator.pop(
-              context,
-              _ExpenseFormResult(description: _descCtrl.text.trim(), amount: double.parse(_amountCtrl.text)),
-            );
-          },
-          child: const Text('Add'),
-        ),
-      ],
     );
   }
 }
@@ -1130,66 +1263,88 @@ class _CloseDayDialogState extends State<_CloseDayDialog> {
   @override
   Widget build(BuildContext context) {
     final variance = _variance;
-    return AlertDialog(
-      title: Text('Close day', style: GoogleFonts.cinzel(fontWeight: FontWeight.w700)),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Expected closing: ${widget.currency.format(widget.expectedClosing)}',
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          const Text('Opening + Sales − Expenses', style: TextStyle(fontSize: 12, color: Colors.black54)),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _actualCtrl,
-            keyboardType: TextInputType.number,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Actual balance in counter *',
-              helperText: 'Count cash in drawer / counter now',
-            ),
-            onChanged: (_) => setState(() {}),
-          ),
-          if (variance != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: variance.abs() < 0.01 ? Colors.green.shade50 : Colors.orange.shade50,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: variance.abs() < 0.01 ? Colors.green.shade200 : Colors.orange.shade200),
+    return KeyboardAwareDialogShell(
+      child: Dialog(
+        insetPadding: EdgeInsets.zero,
+        backgroundColor: AppColors.cream,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Close day', style: GoogleFonts.cinzel(fontWeight: FontWeight.w700, fontSize: 18)),
+              const SizedBox(height: 12),
+              Text(
+                'Expected closing: ${widget.currency.format(widget.expectedClosing)}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
-              child: Text(
-                variance.abs() < 0.01
-                    ? 'Tally matches ✓'
-                    : variance > 0
-                        ? 'Excess: ${widget.currency.format(variance)}'
-                        : 'Short: ${widget.currency.format(variance.abs())}',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: variance.abs() < 0.01 ? Colors.green.shade800 : Colors.orange.shade900,
+              const SizedBox(height: 4),
+              const Text('Opening + Sales − Expenses', style: TextStyle(fontSize: 12, color: Colors.black54)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _actualCtrl,
+                keyboardType: TextInputType.number,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Actual balance in counter *',
+                  helperText: 'Count cash in drawer / counter now',
+                  isDense: true,
                 ),
+                onChanged: (_) => setState(() {}),
               ),
-            ),
-          ],
-          const SizedBox(height: 12),
-          const Text(
-            'Today’s sales & expenses will move to Accounting history and reset.',
-            style: TextStyle(fontSize: 12, color: Colors.black54, height: 1.3),
+              if (variance != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: variance.abs() < 0.01 ? Colors.green.shade50 : Colors.orange.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: variance.abs() < 0.01 ? Colors.green.shade200 : Colors.orange.shade200),
+                  ),
+                  child: Text(
+                    variance.abs() < 0.01
+                        ? 'Tally matches ✓'
+                        : variance > 0
+                            ? 'Excess: ${widget.currency.format(variance)}'
+                            : 'Short: ${widget.currency.format(variance.abs())}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: variance.abs() < 0.01 ? Colors.green.shade800 : Colors.orange.shade900,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              const Text(
+                'Today’s sales & expenses will move to Accounting history and reset.',
+                style: TextStyle(fontSize: 12, color: Colors.black54, height: 1.3),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: _actual == null ? null : () => Navigator.pop(context, _actual),
+                      style: FilledButton.styleFrom(backgroundColor: AppColors.deepGold),
+                      child: const Text('Confirm close'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
-        ],
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: _actual == null ? null : () => Navigator.pop(context, _actual),
-          style: FilledButton.styleFrom(backgroundColor: AppColors.deepGold),
-          child: const Text('Confirm close'),
         ),
-      ],
+      ),
     );
   }
 }

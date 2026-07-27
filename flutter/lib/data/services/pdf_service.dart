@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:sammy_jewellers/data/models/accounting_models.dart';
+import 'package:sammy_jewellers/data/models/cart_item.dart';
+import 'package:sammy_jewellers/data/models/store_order_model.dart';
 import 'package:sammy_jewellers/features/admin/accounting/utils/accounting_history_filter.dart';
 
 class _ReportTheme {
@@ -339,4 +341,314 @@ class AccountingHistoryReportPdf {
           .toList(),
     );
   }
+}
+
+class OrderReceiptPdf {
+  static Future<Uint8List> build({required OrderModel order}) async {
+    final currency = NumberFormat.currency(locale: 'en_IN', symbol: 'Rs ');
+    final dateFmt = DateFormat('dd MMM yyyy, hh:mm a');
+    final generated = dateFmt.format(DateTime.now());
+    final doc = pw.Document(title: 'Online Order ${order.id}', author: 'Sammy Jewellers');
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.symmetric(horizontal: 28, vertical: 28),
+        theme: pw.ThemeData(defaultTextStyle: const pw.TextStyle(fontSize: 9)),
+        header: (context) => _receiptHeader(
+          title: 'Online Order Receipt',
+          subtitle: order.id,
+          generated: generated,
+        ),
+        footer: (context) => AccountingHistoryReportPdf._richFooter(context),
+        build: (_) => [
+          _twoColInfo([
+            ('Order ID', order.id),
+            ('Placed at', dateFmt.format(order.placedAt)),
+            ('Status', order.status),
+            ('Payment', order.paymentMethodLabel),
+            ('Payment status', order.paymentStatusLabel),
+          ], [
+            ('Customer', order.customerName.isEmpty ? order.username : order.customerName),
+            ('Username', order.username),
+            ('Mobile', order.mobileNumber),
+            ('City', order.city),
+            ('Pincode', order.pincode),
+          ]),
+          pw.SizedBox(height: 10),
+          _fullWidthInfo('Delivery address', order.deliveryAddress.isEmpty ? '-' : order.deliveryAddress),
+          pw.SizedBox(height: 12),
+          _orderItemsTable(order.items, currency),
+          pw.SizedBox(height: 12),
+          _summaryBoxSimple([
+            ('Total weight', '${order.totalWeightGrams.toStringAsFixed(2)} g'),
+            ('Actual amount', currency.format(order.actualAmount)),
+            (
+              order.paymentStatus == 'paid' ? 'Amount paid' : 'Amount due',
+              currency.format(order.paidAmount),
+            ),
+          ]),
+        ],
+      ),
+    );
+    return doc.save();
+  }
+}
+
+class StoreOrderReceiptPdf {
+  static Future<Uint8List> build({required StoreOrderModel order}) async {
+    final currency = NumberFormat.currency(locale: 'en_IN', symbol: 'Rs ');
+    final dateFmt = DateFormat('dd MMM yyyy, hh:mm a');
+    final generated = dateFmt.format(DateTime.now());
+    final doc = pw.Document(title: 'Store Order ${order.id}', author: 'Sammy Jewellers');
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.symmetric(horizontal: 28, vertical: 28),
+        theme: pw.ThemeData(defaultTextStyle: const pw.TextStyle(fontSize: 9)),
+        header: (context) => _receiptHeader(
+          title: 'Store Order Receipt',
+          subtitle: order.id,
+          generated: generated,
+        ),
+        footer: (context) => AccountingHistoryReportPdf._richFooter(context),
+        build: (_) => [
+          _twoColInfo([
+            ('Order ID', order.id),
+            ('Created at', dateFmt.format(order.createdAt)),
+            ('Status', StoreOrderStatus.label(order.status)),
+            ('Advance', currency.format(order.advanceReceived)),
+            ('Balance', currency.format(order.balanceAmount)),
+          ], [
+            ('Customer', order.customerName),
+            ('Mobile', order.mobileNumber),
+            ('Items', '${order.items.length}'),
+            ('Total weight', '${order.totalWeightGrams.toStringAsFixed(2)} g'),
+            ('Email to shop', order.emailNotified ? 'Sent' : 'Not sent / failed'),
+          ]),
+          if (order.notes.trim().isNotEmpty) ...[
+            pw.SizedBox(height: 10),
+            _fullWidthInfo('Notes', order.notes.trim()),
+          ],
+          pw.SizedBox(height: 12),
+          _storeOrderItemsTable(order.items, currency),
+          pw.SizedBox(height: 12),
+          _summaryBoxSimple([
+            ('Total amount', currency.format(order.totalAmount)),
+            ('Advance received', currency.format(order.advanceReceived)),
+            if (order.status == StoreOrderStatus.delivered) ...[
+              ('Actual paid at close', currency.format(order.actualPaid)),
+              if (order.discount > 0) ('Discount', currency.format(order.discount)),
+              if (order.paymentMode.isNotEmpty) ('Payment mode', order.paymentMode),
+              ('Balance', currency.format(order.balanceAmount)),
+            ] else
+              ('Balance to pay', currency.format(order.balanceAmount)),
+          ]),
+        ],
+      ),
+    );
+    return doc.save();
+  }
+}
+
+pw.Widget _receiptHeader({
+  required String title,
+  required String subtitle,
+  required String generated,
+}) {
+  return pw.Column(
+    children: [
+      pw.Container(
+        width: double.infinity,
+        padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: pw.BoxDecoration(
+          color: _ReportTheme.soft,
+          border: pw.Border.all(color: _ReportTheme.line, width: 0.8),
+        ),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text(
+              'SJ | Sammy Jewellers',
+              style: pw.TextStyle(
+                fontSize: 13,
+                fontWeight: pw.FontWeight.bold,
+                color: _ReportTheme.dark,
+              ),
+            ),
+            pw.SizedBox(height: 2),
+            pw.Text(
+              title,
+              style: pw.TextStyle(fontSize: 10, color: _ReportTheme.mid),
+            ),
+            pw.SizedBox(height: 4),
+            pw.Text(
+              'Ref: $subtitle',
+              style: pw.TextStyle(fontSize: 8, color: _ReportTheme.mid),
+            ),
+            pw.Text(
+              'Generated: $generated',
+              style: pw.TextStyle(fontSize: 8, color: _ReportTheme.mid),
+            ),
+          ],
+        ),
+      ),
+      pw.SizedBox(height: 10),
+    ],
+  );
+}
+
+pw.Widget _twoColInfo(List<(String, String)> left, List<(String, String)> right) {
+  pw.Widget buildCol(List<(String, String)> items) {
+    return pw.Expanded(
+      child: pw.Container(
+        padding: const pw.EdgeInsets.all(10),
+        decoration: pw.BoxDecoration(
+          border: pw.Border.all(color: _ReportTheme.line, width: 0.7),
+          color: PdfColors.white,
+        ),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            for (final item in items) ...[
+              pw.Text(
+                item.$1,
+                style: pw.TextStyle(fontSize: 8, color: _ReportTheme.mid),
+              ),
+              pw.Text(
+                item.$2.isEmpty ? '-' : item.$2,
+                style: pw.TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: _ReportTheme.dark,
+                ),
+              ),
+              pw.SizedBox(height: 6),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  return pw.Row(
+    crossAxisAlignment: pw.CrossAxisAlignment.start,
+    children: [
+      buildCol(left),
+      pw.SizedBox(width: 10),
+      buildCol(right),
+    ],
+  );
+}
+
+pw.Widget _fullWidthInfo(String label, String value) {
+  return pw.Container(
+    width: double.infinity,
+    padding: const pw.EdgeInsets.all(10),
+    decoration: pw.BoxDecoration(
+      border: pw.Border.all(color: _ReportTheme.line, width: 0.7),
+      color: PdfColors.white,
+    ),
+    child: pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        pw.Text(label, style: pw.TextStyle(fontSize: 8, color: _ReportTheme.mid)),
+        pw.SizedBox(height: 3),
+        pw.Text(
+          value.isEmpty ? '-' : value,
+          style: pw.TextStyle(fontSize: 9.5, color: _ReportTheme.dark),
+        ),
+      ],
+    ),
+  );
+}
+
+pw.Widget _summaryBoxSimple(List<(String, String)> rows) {
+  return pw.Container(
+    width: double.infinity,
+    padding: const pw.EdgeInsets.all(12),
+    decoration: pw.BoxDecoration(
+      border: pw.Border.all(color: _ReportTheme.line, width: 0.8),
+      color: PdfColors.white,
+    ),
+    child: pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        pw.Text(
+          'SUMMARY',
+          style: pw.TextStyle(
+            fontWeight: pw.FontWeight.bold,
+            fontSize: 11,
+            color: _ReportTheme.dark,
+          ),
+        ),
+        pw.SizedBox(height: 8),
+        for (final row in rows)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(bottom: 5),
+            child: pw.Row(
+              children: [
+                pw.Expanded(
+                  child: pw.Text(
+                    row.$1,
+                    style: pw.TextStyle(fontSize: 8.5, color: _ReportTheme.mid),
+                  ),
+                ),
+                pw.Text(
+                  row.$2,
+                  style: pw.TextStyle(
+                    fontSize: 10,
+                    fontWeight: pw.FontWeight.bold,
+                    color: _ReportTheme.dark,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+pw.Widget _orderItemsTable(List<OrderItem> items, NumberFormat currency) {
+  return pw.TableHelper.fromTextArray(
+    border: pw.TableBorder.all(color: _ReportTheme.line, width: 0.5),
+    headerDecoration: pw.BoxDecoration(color: _ReportTheme.soft),
+    headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: _ReportTheme.dark),
+    cellStyle: const pw.TextStyle(fontSize: 8.5),
+    cellPadding: const pw.EdgeInsets.all(6),
+    headers: const ['Code', 'Description', 'Weight', 'Qty', 'Paid'],
+    data: [
+      for (final item in items)
+        [
+          item.productCode.isEmpty ? item.productId : item.productCode,
+          item.description,
+          '${item.weightGrams.toStringAsFixed(2)} g',
+          '${item.quantity}',
+          currency.format(item.linePaidAmount),
+        ],
+    ],
+  );
+}
+
+pw.Widget _storeOrderItemsTable(List<StoreOrderItem> items, NumberFormat currency) {
+  return pw.TableHelper.fromTextArray(
+    border: pw.TableBorder.all(color: _ReportTheme.line, width: 0.5),
+    headerDecoration: pw.BoxDecoration(color: _ReportTheme.soft),
+    headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: _ReportTheme.dark),
+    cellStyle: const pw.TextStyle(fontSize: 8.5),
+    cellPadding: const pw.EdgeInsets.all(6),
+    headers: const ['Item', 'Metal/Purity', 'Weight', 'Rate', 'Total'],
+    data: [
+      for (final item in items)
+        [
+          item.itemName,
+          item.isGold ? '${item.metal} ${item.purityLabel}' : item.metal,
+          '${item.weightGrams.toStringAsFixed(2)} g',
+          currency.format(item.ratePerGram),
+          currency.format(item.lineTotal),
+        ],
+    ],
+  );
 }

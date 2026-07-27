@@ -31,25 +31,31 @@ class _AdminRatesScreenState extends State<AdminRatesScreen> {
     _load();
   }
 
+  /// Plain number text without forced decimal round-off.
+  static String _rateText(double value) {
+    if (value.isNaN || value.isInfinite) return '';
+    if (value == value.truncateToDouble()) return value.toInt().toString();
+    var s = value.toString();
+    if (s.contains('e') || s.contains('E')) {
+      s = value.toStringAsFixed(12);
+    }
+    if (s.contains('.')) {
+      s = s.replaceFirst(RegExp(r'0+$'), '');
+      if (s.endsWith('.')) s = s.substring(0, s.length - 1);
+    }
+    return s;
+  }
+
   Future<void> _load() async {
     final rates = await _repo.getRates();
-    final g24 = rates.gold24kPerGram > 0 ? rates.gold24kPerGram : rates.gold22kPerGram * 24 / 22;
-    _gold24Ctrl.text = g24.toStringAsFixed(0);
-    _applyFrom24k(g24);
-    _silverCtrl.text = rates.silverPerGram.toStringAsFixed(0);
+    _gold24Ctrl.text = _rateText(
+      rates.gold24kPerGram > 0 ? rates.gold24kPerGram : rates.gold22kPerGram * 24 / 22,
+    );
+    _gold22Ctrl.text = _rateText(rates.gold22kPerGram);
+    _gold18Ctrl.text = _rateText(rates.gold18kPerGram);
+    _silverCtrl.text = _rateText(rates.silverPerGram);
     _updatedAt = rates.updatedAt;
     if (mounted) setState(() => _loading = false);
-  }
-
-  void _applyFrom24k(double g24) {
-    _gold22Ctrl.text = (g24 * 22 / 24).toStringAsFixed(2);
-    _gold18Ctrl.text = (g24 * 18 / 24).toStringAsFixed(2);
-  }
-
-  void _on24kChanged(String value) {
-    final g24 = double.tryParse(value);
-    if (g24 == null || g24 <= 0) return;
-    setState(() => _applyFrom24k(g24));
   }
 
   @override
@@ -65,19 +71,22 @@ class _AdminRatesScreenState extends State<AdminRatesScreen> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
     try {
-      final rates = MetalRates.from24k(
-        gold24kPerGram: double.parse(_gold24Ctrl.text),
-        silverPerGram: double.parse(_silverCtrl.text),
+      final g18Text = _gold18Ctrl.text.trim();
+      final g18 = g18Text.isEmpty ? 0.0 : double.parse(g18Text);
+      final rates = MetalRates(
+        gold24kPerGram: double.parse(_gold24Ctrl.text.trim()),
+        gold22kPerGram: double.parse(_gold22Ctrl.text.trim()),
+        gold18kPerGram: g18,
+        silverPerGram: double.parse(_silverCtrl.text.trim()),
         updatedAt: DateTime.now(),
       );
       final admin = context.read<AuthController>().user;
       final updatedBy = admin?.username.isNotEmpty == true ? admin!.username : (admin?.name ?? 'admin');
       await _repo.updateRates(rates, updatedBy: updatedBy);
       _updatedAt = rates.updatedAt;
-      _applyFrom24k(rates.gold24kPerGram);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Live rates saved. All product prices recalculated.')),
+        const SnackBar(content: Text('Live rates saved.')),
       );
     } catch (e) {
       if (!mounted) return;
@@ -122,17 +131,17 @@ class _AdminRatesScreenState extends State<AdminRatesScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Enter 24ct rate',
+                            'Enter live rates',
                             style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16),
                           ),
                           SizedBox(height: 4),
                           Text(
-                            '22ct = 24ct × 22/24 · 18ct = 24ct × 18/24',
+                            'Enter 24ct and 22ct separately — rates are not auto-calculated.',
                             style: TextStyle(color: Colors.white70, fontSize: 12),
                           ),
                           SizedBox(height: 4),
                           Text(
-                            'Saving recalculates every product price.',
+                            'Catalog prices update from these rates right away. Stored product prices refresh in the background.',
                             style: TextStyle(color: Colors.white70, fontSize: 12),
                           ),
                         ],
@@ -143,43 +152,40 @@ class _AdminRatesScreenState extends State<AdminRatesScreen> {
                       controller: _gold24Ctrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
-                        labelText: 'Gold 24ct (₹ per gram)',
+                        labelText: 'Gold 24ct (₹ per gram) *',
                         helperText: 'Enter today’s 24 carat rate',
                         prefixIcon: Icon(Icons.workspace_premium_outlined),
                       ),
-                      onChanged: _on24kChanged,
                       validator: _positive,
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _gold22Ctrl,
-                      readOnly: true,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
-                        labelText: 'Gold 22ct (calculated)',
-                        helperText: 'Auto: 24ct × 22/24',
-                        prefixIcon: Icon(Icons.lock_outline),
-                        filled: true,
-                        fillColor: AppColors.softGoldBg,
+                        labelText: 'Gold 22ct (₹ per gram) *',
+                        helperText: 'Enter today’s 22 carat rate',
+                        prefixIcon: Icon(Icons.workspace_premium_outlined),
                       ),
+                      validator: _positive,
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _gold18Ctrl,
-                      readOnly: true,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
-                        labelText: 'Gold 18ct (calculated)',
-                        helperText: 'Auto: 24ct × 18/24',
-                        prefixIcon: Icon(Icons.lock_outline),
-                        filled: true,
-                        fillColor: AppColors.softGoldBg,
+                        labelText: 'Gold 18ct (₹ per gram)',
+                        helperText: 'Optional — enter only if you sell 18ct',
+                        prefixIcon: Icon(Icons.workspace_premium_outlined),
                       ),
+                      validator: _optionalPositive,
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _silverCtrl,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: const InputDecoration(
-                        labelText: 'Silver (₹ per gram)',
+                        labelText: 'Silver (₹ per gram) *',
                         prefixIcon: Icon(Icons.circle_outlined),
                       ),
                       validator: _positive,
@@ -212,6 +218,14 @@ class _AdminRatesScreenState extends State<AdminRatesScreen> {
   String? _positive(String? v) {
     final n = double.tryParse(v ?? '');
     if (n == null || n <= 0) return 'Enter a valid rate';
+    return null;
+  }
+
+  String? _optionalPositive(String? v) {
+    final t = (v ?? '').trim();
+    if (t.isEmpty) return null;
+    final n = double.tryParse(t);
+    if (n == null || n < 0) return 'Enter a valid rate';
     return null;
   }
 }

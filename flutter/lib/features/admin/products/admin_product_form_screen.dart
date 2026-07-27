@@ -8,6 +8,7 @@ import 'package:sammy_jewellers/core/widgets/product_image.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
 import 'package:sammy_jewellers/data/repositories/product_repository.dart';
 import 'package:sammy_jewellers/data/repositories/rate_repository.dart';
+import 'package:sammy_jewellers/features/admin/banners/banner_type_dropdown.dart';
 import 'package:sammy_jewellers/features/admin/products/product_image_crop_screen.dart';
 import 'package:sammy_jewellers/features/admin/products/utils/image_upload_helper.dart';
 
@@ -82,7 +83,6 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
       _purity = ProductPurity.normalize(p.purity, fallbackCarat: p.carat);
       _imageUrl = p.imageUrl;
       _fullImageUrl = p.fullImageUrl;
-      _autoPrice = false;
     } else {
       _wastageCtrl.text = '12';
       _discountCtrl.text = '0';
@@ -446,17 +446,30 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
         await _yieldForUi();
       }
 
+      final rates = _lastRates ?? await _rateRepo.getRates();
+      final weight = double.parse(_weightCtrl.text);
+      final wastage = double.parse(_wastageCtrl.text);
+      final making = double.parse(_makingCtrl.text);
+      final computedPrice = rates.estimatePrice(
+        weightGrams: weight,
+        wastagePercent: wastage,
+        metal: _metal,
+        carat: _caratFromPurity,
+        purity: _purity,
+        makingCharges: making,
+      );
+
       final product = ProductModel(
         id: widget.product?.id ?? '',
         productCode: _codeCtrl.text.trim(),
         description: _descCtrl.text.trim(),
         category: ProductModel.normalizeCategory(_category),
         forAudience: _forAudience,
-        price: double.parse(_priceCtrl.text),
-        weightGrams: double.parse(_weightCtrl.text),
-        wastagePercent: double.parse(_wastageCtrl.text),
+        price: computedPrice,
+        weightGrams: weight,
+        wastagePercent: wastage,
         discountPercent: double.parse(_discountCtrl.text),
-        makingCharges: double.parse(_makingCtrl.text),
+        makingCharges: making,
         metal: _metal,
         purity: _purity,
         carat: _caratFromPurity,
@@ -500,7 +513,6 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
           onlyChangedFrom: widget.product,
         );
       } else {
-        final rates = _lastRates ?? await _rateRepo.getRates();
         await _productRepo.createProduct(product, rates);
       }
 
@@ -569,7 +581,8 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                     : ProductCatalog.adminCategories.first,
                 decoration: const InputDecoration(
                   labelText: 'Category',
-                  helperText: 'Necklaces, Chains & Antique Haram use a tall catalog image box',
+                  helperText:
+                      'Necklaces, Chains, Antique Haram & Bridal Sets use a tall catalog image box',
                 ),
                 items: ProductCatalog.adminCategories
                     .map((c) => DropdownMenuItem(value: c, child: Text(c)))
@@ -604,7 +617,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
               const SizedBox(height: 6),
               Text(
                 ProductCatalog.isFullLengthCategory(_category)
-                    ? 'Tall box — same as Necklaces / Chains / Antique Haram in the shop catalog'
+                    ? 'Tall box — same as Necklaces / Chains / Antique Haram / Bridal Sets in the shop catalog'
                     : 'Wide box — same as Rings, Earrings, etc. in the shop catalog',
                 style: const TextStyle(color: Colors.black54, fontSize: 12),
               ),
@@ -882,21 +895,9 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                 ),
                 const SizedBox(height: 12),
               ],
-              DropdownButtonFormField<String>(
-                key: ValueKey('banner-$_bannerType'),
-                initialValue: ProductBannerType.productChoices.contains(_bannerType)
-                    ? _bannerType
-                    : ProductBannerType.normal,
-                decoration: const InputDecoration(
-                  labelText: 'Banner type',
-                  helperText: 'Normal = catalog only. Other types open from home banners.',
-                ),
-                items: ProductBannerType.productChoices
-                    .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) setState(() => _bannerType = v);
-                },
+              BannerTypeDropdownField(
+                value: _bannerType,
+                onChanged: (v) => setState(() => _bannerType = v),
               ),
               const SizedBox(height: 12),
               Row(

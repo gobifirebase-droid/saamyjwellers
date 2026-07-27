@@ -125,6 +125,26 @@ class StoreOrderRepository {
     });
   }
 
+  /// Marks order delivered with closing payment details.
+  /// [discount] = remaining balance − [actualPaid] (forgiven amount).
+  Future<void> deliverAndClose({
+    required String id,
+    required double actualPaid,
+    required double discount,
+    String paymentMode = '',
+  }) async {
+    final now = DateTime.now().toIso8601String();
+    await _orders.doc(id).update({
+      'status': StoreOrderStatus.delivered,
+      'actualPaid': actualPaid,
+      'discount': discount,
+      'paymentMode': paymentMode.trim(),
+      'balanceAmount': 0,
+      'closedAt': now,
+      'statusUpdatedAt': now,
+    });
+  }
+
   Future<void> updateAdvance(String id, double advanceReceived, double balanceAmount) async {
     await _orders.doc(id).update({
       'advanceReceived': advanceReceived,

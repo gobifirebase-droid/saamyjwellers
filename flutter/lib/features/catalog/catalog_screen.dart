@@ -75,10 +75,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
     _bannersStream = _catalogData.bannersStream;
   }
 
-  // Default landing tab is "Coins" (per shop request) — customers can still
-  // tap any other category chip, and "Home" / "All products" still resets to
-  // the full catalog, not this default.
-  String _category = 'Coins';
+  // Landing chip comes from Store control (`homeDefaultCategory`).
+  // Until settings load, fall back to Earrings. "Home" / All still resets to All.
+  String _category = ShopSettings.defaultHomeCategory;
+  bool _homeCategoryApplied = false;
   String? _bannerTypeFilter;
   /// Catalog weight preset: null = all. See [WeightPresets].
   String? _weightPreset;
@@ -239,6 +239,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       await showEnquirySubmittedDialog(
         context: context,
         settings: settings,
+        customerName: details.name,
       );
     } catch (e) {
       if (!mounted) return;
@@ -260,7 +261,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final buyMode = _buyModeFilter;
     final idCode = SoftDelete.productCodeFromDigits(_productIdDigits);
     return products.where((p) {
-      // Home catalog: all products. Banner tap: only matching banner type.
+      // Home catalog: all products. Banner tap: only matching banner type,
+      // then category / weight / For / sort still apply inside that collection.
       final bannerOk = bannerFilter == null ||
           ProductBannerType.matches(p.bannerType, bannerFilter);
       final catOk = _category == 'All' ||
@@ -277,8 +279,6 @@ class _CatalogScreenState extends State<CatalogScreen> {
       if (buyMode != null && shop.allowsBuyFor(p) != buyMode) {
         return false;
       }
-      // In banner mode, skip category/weight — show collection only.
-      if (bannerFilter != null) return idOk;
       return catOk && weightOk && sheetBannerOk && audienceOk && idOk;
     }).toList();
   }
@@ -357,6 +357,15 @@ class _CatalogScreenState extends State<CatalogScreen> {
     if (ProductBannerType.isNormal(type)) return;
     setState(() {
       _bannerTypeFilter = type;
+      // Browse the collection with category chips + filter/sort still available.
+      _category = 'All';
+      _catalogBannerFilter = null;
+      _weightPreset = null;
+      _productIdDigits = '';
+      _buyModeFilter = null;
+      _weightSort = 'none';
+      // Kids → For Kids; Bridal / Antique → For Women.
+      _audienceFilter = ProductBannerType.defaultAudienceFor(type);
       _resetVisible();
     });
   }
@@ -549,6 +558,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
               stream: _shopSettingsStream,
               builder: (context, shopSnap) {
                 final shop = shopSnap.data ?? ShopSettings.defaults();
+                if (shopSnap.hasData && !_homeCategoryApplied) {
+                  final landing = shop.effectiveHomeDefaultCategory;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted || _homeCategoryApplied) return;
+                    setState(() {
+                      _category = landing;
+                      _homeCategoryApplied = true;
+                      _resetVisible();
+                    });
+                  });
+                }
                 return StreamBuilder<CatalogDisplaySettings>(
                   stream: _catalogDisplayStream,
                   builder: (context, displaySnap) {
@@ -613,26 +633,25 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                           matchCount: filtered.length,
                                           onBackToAll: _goHome,
                                         ),
-                                      )
-                                    else
-                                      SliverPersistentHeader(
-                                        pinned: true,
-                                        delegate: CategoryFilterBarDelegate(
-                                          categories: ProductCatalog.categories,
-                                          filteredCount: filtered.length,
-                                          selectedCategory: _category,
-                                          hasExtraFilters: _hasExtraFilters,
-                                          hasActiveSort: _hasActiveSort,
-                                          weightSort: _weightSort,
-                                          onCategorySelected: (cat) =>
-                                              setState(() {
-                                            _category = cat;
-                                            _resetVisible();
-                                          }),
-                                          onOpenFilters: _openCatalogFilters,
-                                          onWeightSortChanged: _setWeightSort,
-                                        ),
                                       ),
+                                    SliverPersistentHeader(
+                                      pinned: true,
+                                      delegate: CategoryFilterBarDelegate(
+                                        categories: ProductCatalog.categories,
+                                        filteredCount: filtered.length,
+                                        selectedCategory: _category,
+                                        hasExtraFilters: _hasExtraFilters,
+                                        hasActiveSort: _hasActiveSort,
+                                        weightSort: _weightSort,
+                                        onCategorySelected: (cat) =>
+                                            setState(() {
+                                          _category = cat;
+                                          _resetVisible();
+                                        }),
+                                        onOpenFilters: _openCatalogFilters,
+                                        onWeightSortChanged: _setWeightSort,
+                                      ),
+                                    ),
                                     if (filtered.isEmpty)
                                       SliverFillRemaining(
                                         hasScrollBody: false,

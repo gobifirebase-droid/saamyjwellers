@@ -7,8 +7,8 @@ import 'package:sammy_jewellers/data/models/product_model.dart';
 import 'package:sammy_jewellers/data/repositories/product_repository.dart';
 
 /// A single catalog grid tile: image, purity/category badges, the
-/// admin-configurable detail lines, the 916/24ct price toggle and the
-/// Add/Buy (online) or Enquire (offline) actions.
+/// admin-configurable detail lines, the coins-only 916/24ct price toggle
+/// and the Add/Buy (online) or Enquire (offline) actions.
 class ProductCard extends StatefulWidget {
   const ProductCard({
     super.key,
@@ -51,8 +51,16 @@ class _ProductCardState extends State<ProductCard> {
     final rates = widget.rates;
     final display = widget.display;
     final tall = ProductCatalog.isFullLengthCategory(product.category);
+    final isCoin = ProductCatalog.categoriesMatch(product.category, 'Coins');
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
-    final total = product.catalogPriceFor(rates, pure24: _priceAs24ct);
+    // 916/24ct switch is only meaningful for coins (available in both).
+    final double total;
+    if (isCoin) {
+      total = product.catalogPriceFor(rates, pure24: _priceAs24ct);
+    } else {
+      final d = product.discountPercent.clamp(0, 100);
+      total = product.priceFromRates(rates) * (1 - d / 100);
+    }
     final rateLabel = _priceAs24ct ? '24ct' : '916';
     final showTotal = display.isVisible(CatalogDisplaySettings.total);
 
@@ -249,7 +257,7 @@ class _ProductCardState extends State<ProductCard> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  'Total ($rateLabel)',
+                                  isCoin ? 'Total ($rateLabel)' : 'Total',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -259,41 +267,43 @@ class _ProductCardState extends State<ProductCard> {
                                   ),
                                 ),
                               ),
-                              Text(
-                                '916',
-                                style: TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w700,
-                                  color: _priceAs24ct
-                                      ? Colors.black38
-                                      : AppColors.deepGold,
-                                ),
-                              ),
-                              SizedBox(
-                                height: 24,
-                                width: 34,
-                                child: Transform.scale(
-                                  scale: 0.65,
-                                  child: Switch.adaptive(
-                                    value: _priceAs24ct,
-                                    onChanged: (v) =>
-                                        setState(() => _priceAs24ct = v),
-                                    activeThumbColor: AppColors.deepGold,
-                                    materialTapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
+                              if (isCoin) ...[
+                                Text(
+                                  '916',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w700,
+                                    color: _priceAs24ct
+                                        ? Colors.black38
+                                        : AppColors.deepGold,
                                   ),
                                 ),
-                              ),
-                              Text(
-                                '24ct',
-                                style: TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w700,
-                                  color: _priceAs24ct
-                                      ? AppColors.deepGold
-                                      : Colors.black38,
+                                SizedBox(
+                                  height: 24,
+                                  width: 34,
+                                  child: Transform.scale(
+                                    scale: 0.65,
+                                    child: Switch.adaptive(
+                                      value: _priceAs24ct,
+                                      onChanged: (v) =>
+                                          setState(() => _priceAs24ct = v),
+                                      activeThumbColor: AppColors.deepGold,
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                Text(
+                                  '24ct',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w700,
+                                    color: _priceAs24ct
+                                        ? AppColors.deepGold
+                                        : Colors.black38,
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),

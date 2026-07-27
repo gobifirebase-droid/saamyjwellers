@@ -40,6 +40,36 @@ class BannerRepository {
     await _banners.doc(id).delete();
   }
 
+  /// Distinct non-Normal banner types currently stored (for product dropdowns).
+  Future<List<String>> fetchDistinctTypes() async {
+    final snap = await _banners.get();
+    final byKey = <String, String>{};
+    for (final doc in snap.docs) {
+      final type = ProductBannerType.normalize(
+        doc.data()['type'] as String?,
+        fallback: '',
+      );
+      if (type.isEmpty || ProductBannerType.isNormal(type)) continue;
+      byKey.putIfAbsent(ProductBannerType.typeKey(type), () => type);
+    }
+    final list = byKey.values.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return list;
+  }
+
+  /// True if another banner already uses this type (case-insensitive).
+  Future<bool> isTypeTaken(String type, {String? excludingBannerId}) async {
+    final want = ProductBannerType.typeKey(type);
+    if (want.isEmpty) return false;
+    final snap = await _banners.get();
+    for (final doc in snap.docs) {
+      if (excludingBannerId != null && doc.id == excludingBannerId) continue;
+      final existing = ProductBannerType.typeKey(doc.data()['type'] as String?);
+      if (existing == want) return true;
+    }
+    return false;
+  }
+
   /// Ensures the default banner set (and a Best Sellers banner) exists.
   Future<void> ensureDefaultsExist() async {
     final existing = await _banners.limit(1).get();
@@ -138,6 +168,24 @@ class BannerRepository {
       emoji: '🧒',
       colorHex: '#6B1E2A',
       sortOrder: 5,
+    ),
+    BannerModel(
+      id: '',
+      title: 'Bridal',
+      subtitle: 'Complete sets for your special day',
+      type: 'Bridal',
+      emoji: '💍',
+      colorHex: '#6B1E2A',
+      sortOrder: 6,
+    ),
+    BannerModel(
+      id: '',
+      title: 'Antique',
+      subtitle: 'Heritage temple and antique designs',
+      type: 'Antique',
+      emoji: '🏛️',
+      colorHex: '#8B4513',
+      sortOrder: 7,
     ),
   ];
 }

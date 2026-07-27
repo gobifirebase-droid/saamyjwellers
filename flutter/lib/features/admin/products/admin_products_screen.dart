@@ -7,6 +7,7 @@ import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
 import 'package:sammy_jewellers/core/widgets/product_image.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
 import 'package:sammy_jewellers/data/repositories/product_repository.dart';
+import 'package:sammy_jewellers/data/repositories/banner_repository.dart';
 import 'package:sammy_jewellers/features/admin/products/admin_bulk_upload_screen.dart';
 import 'package:sammy_jewellers/features/admin/products/admin_product_bulk_screen.dart';
 import 'package:sammy_jewellers/features/admin/products/admin_product_form_screen.dart';
@@ -26,6 +27,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   static const _fabBottomClearance = 88.0;
 
   final _repo = ProductRepository();
+  final _bannerRepo = BannerRepository();
   final _recompress = ProductImageRecompressService();
   final _productIdCtrl = TextEditingController();
   final _idFromCtrl = TextEditingController();
@@ -50,6 +52,9 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   String? _bannerTypeFilter;
   bool? _buyModeFilter;
   _ProductSort _sort = _ProductSort.none;
+
+  /// Live banner types for filter chips.
+  List<String> _bannerTypeChoices = ProductBannerType.productChoices;
 
   /// Products load only after the user taps Apply.
   bool _hasApplied = false;
@@ -86,6 +91,28 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       _bannerTypeFilter != null ||
       _buyModeFilter != null ||
       _sort != _ProductSort.none;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBannerTypes();
+  }
+
+  Future<void> _loadBannerTypes() async {
+    try {
+      final live = await _bannerRepo.fetchDistinctTypes();
+      if (!mounted) return;
+      setState(() {
+        _bannerTypeChoices = ProductBannerType.mergeChoices(
+          liveTypes: live,
+          includeNormal: true,
+          ensureIncluded: _draftBannerType ?? _bannerTypeFilter,
+        );
+      });
+    } catch (_) {
+      // Keep built-in defaults.
+    }
+  }
 
   @override
   void dispose() {
@@ -579,7 +606,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
               selected: _draftBannerType == null,
               onTap: () => setState(() => _draftBannerType = null),
             ),
-            for (final type in ProductBannerType.productChoices)
+            for (final type in _bannerTypeChoices)
               _filterChip(
                 label: type,
                 selected: _draftBannerType == type,

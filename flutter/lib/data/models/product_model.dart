@@ -242,6 +242,7 @@ class ProductModel {
       'Rings',
       'Necklaces',
       'Antique Haram',
+      'Bridal Sets',
       'Bracelets',
       'Coins',
       'Pendants',
@@ -252,6 +253,7 @@ class ProductModel {
       return 'Antique Haram';
     }
     if (key == 'haram' || key == 'harams') return 'Antique Haram';
+    if (key.contains('bridal')) return 'Bridal Sets';
     for (final c in known) {
       final ck = c.toLowerCase();
       if (ck == key) return c;
@@ -401,6 +403,8 @@ class ProductBannerType {
   static const lightweight = 'Lightweight Models';
   static const festival = 'Festival Offers';
   static const kids = 'Kids';
+  static const bridal = 'Bridal';
+  static const antique = 'Antique';
 
   /// Choices shown on the product form (includes Normal).
   static const productChoices = [
@@ -410,6 +414,8 @@ class ProductBannerType {
     lightweight,
     festival,
     kids,
+    bridal,
+    antique,
   ];
 
   /// Choices for banner documents (excludes Normal).
@@ -419,6 +425,8 @@ class ProductBannerType {
     lightweight,
     festival,
     kids,
+    bridal,
+    antique,
   ];
 
   static bool isNormal(String? value) {
@@ -450,6 +458,15 @@ class ProductBannerType {
       case 'kids section':
       case 'kids collection':
         return kids;
+      case 'bridal':
+      case 'bridal collection':
+      case 'bridal collections':
+      case 'bridal sets':
+        return bridal;
+      case 'antique':
+      case 'antique collection':
+      case 'antique haram':
+        return antique;
       default:
         for (final known in [...productChoices, ...bannerChoices]) {
           if (known.toLowerCase() == key) return known;
@@ -463,7 +480,55 @@ class ProductBannerType {
     final b = normalize(bannerType, fallback: '');
     if (a.isEmpty || b.isEmpty) return false;
     if (isNormal(a) || isNormal(b)) return false;
-    return a.toLowerCase() == b.toLowerCase();
+    return typeKey(a) == typeKey(b);
+  }
+
+  /// Case-insensitive key for duplicate / equality checks.
+  static String typeKey(String? value) =>
+      (value ?? '').trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+  /// Dropdown choices: optional Normal + known defaults + live Firestore types.
+  static List<String> mergeChoices({
+    required Iterable<String> liveTypes,
+    bool includeNormal = true,
+    String? ensureIncluded,
+  }) {
+    final byKey = <String, String>{};
+    void add(String? raw) {
+      final n = normalize(raw, fallback: '');
+      if (n.isEmpty || isNormal(n)) return;
+      byKey.putIfAbsent(typeKey(n), () => n);
+    }
+
+    for (final t in bannerChoices) {
+      add(t);
+    }
+    for (final t in liveTypes) {
+      add(t);
+    }
+    add(ensureIncluded);
+
+    final list = byKey.values.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (includeNormal) return [normal, ...list];
+    return list;
+  }
+
+  /// Default catalog "For" audience when opening a banner collection.
+  /// Kids → Kids; Bridal / Antique → Women; others → no forced filter.
+  static String? defaultAudienceFor(String? bannerType) {
+    final type = normalize(bannerType, fallback: '');
+    final key = typeKey(type);
+    if (type == kids || key.contains('kid')) {
+      return ProductAudience.kids.code;
+    }
+    if (type == bridal ||
+        type == antique ||
+        key.contains('bridal') ||
+        key.contains('antique')) {
+      return ProductAudience.women.code;
+    }
+    return null;
   }
 }
 
@@ -494,6 +559,38 @@ class MetalRates {
       gold24kPerGram: g24,
       gold22kPerGram: g24 * 22 / 24,
       gold18kPerGram: g24 * 18 / 24,
+      silverPerGram: silverPerGram,
+      updatedAt: updatedAt ?? DateTime.now(),
+    );
+  }
+
+  /// Derive 24K / 18K from a 22K rate (24 = 22×24/22, 18 = 22×18/22).
+  factory MetalRates.from22k({
+    required double gold22kPerGram,
+    required double silverPerGram,
+    DateTime? updatedAt,
+  }) {
+    final g22 = gold22kPerGram;
+    return MetalRates(
+      gold24kPerGram: g22 * 24 / 22,
+      gold22kPerGram: g22,
+      gold18kPerGram: g22 * 18 / 22,
+      silverPerGram: silverPerGram,
+      updatedAt: updatedAt ?? DateTime.now(),
+    );
+  }
+
+  /// Derive 24K / 22K from an 18K rate (24 = 18×24/18, 22 = 18×22/18).
+  factory MetalRates.from18k({
+    required double gold18kPerGram,
+    required double silverPerGram,
+    DateTime? updatedAt,
+  }) {
+    final g18 = gold18kPerGram;
+    return MetalRates(
+      gold24kPerGram: g18 * 24 / 18,
+      gold22kPerGram: g18 * 22 / 18,
+      gold18kPerGram: g18,
       silverPerGram: silverPerGram,
       updatedAt: updatedAt ?? DateTime.now(),
     );

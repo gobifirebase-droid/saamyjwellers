@@ -7,6 +7,7 @@ import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
 import 'package:sammy_jewellers/data/repositories/product_repository.dart';
 import 'package:sammy_jewellers/data/repositories/rate_repository.dart';
+import 'package:sammy_jewellers/features/admin/banners/banner_type_dropdown.dart';
 import 'package:sammy_jewellers/features/admin/products/utils/bulk_folder_images.dart';
 import 'package:sammy_jewellers/features/admin/products/utils/image_upload_helper.dart';
 
@@ -95,8 +96,9 @@ class _AdminBulkUploadScreenState extends State<AdminBulkUploadScreen> {
   String _emojiForCategory(String category) {
     if (ProductCatalog.categoriesMatch(category, 'Coins')) return '🪙';
     if (ProductCatalog.categoriesMatch(category, 'Rings')) return '💍';
-    if (ProductCatalog.categoriesMatch(category, 'Antique Haram')) return '📿';
-    if (ProductCatalog.categoriesMatch(category, 'Necklaces') ||
+    if (ProductCatalog.categoriesMatch(category, 'Antique Haram') ||
+        ProductCatalog.categoriesMatch(category, 'Bridal Sets') ||
+        ProductCatalog.categoriesMatch(category, 'Necklaces') ||
         ProductCatalog.categoriesMatch(category, 'Chains')) {
       return '📿';
     }
@@ -403,20 +405,11 @@ class _AdminBulkUploadScreenState extends State<AdminBulkUploadScreen> {
                         },
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: ProductBannerType.productChoices.contains(_bannerType)
-                      ? _bannerType
-                      : ProductBannerType.normal,
-                  decoration: const InputDecoration(labelText: 'Banner type'),
-                  items: ProductBannerType.productChoices
-                      .map((b) => DropdownMenuItem(value: b, child: Text(b)))
-                      .toList(),
-                  onChanged: _uploading
-                      ? null
-                      : (v) {
-                          if (v == null) return;
-                          setState(() => _bannerType = v);
-                        },
+                BannerTypeDropdownField(
+                  value: _bannerType,
+                  enabled: !_uploading,
+                  helperText: null,
+                  onChanged: (v) => setState(() => _bannerType = v),
                 ),
                 const SizedBox(height: 12),
                 TextFormField(

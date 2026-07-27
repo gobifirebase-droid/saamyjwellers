@@ -13,6 +13,16 @@ class StoreOrderStatus {
 
   static const all = [pending, inProgress, ready, delivered, cancelled];
 
+  /// Active pipeline — shown on the main Store Orders page.
+  static const current = [pending, inProgress, ready];
+
+  /// Finished — shown in Store Order History.
+  static const history = [delivered, cancelled];
+
+  static bool isHistory(String? status) => history.contains(status);
+
+  static bool isCurrent(String? status) => !isHistory(status);
+
   static String label(String? status) {
     switch (status) {
       case inProgress:
@@ -117,10 +127,17 @@ class StoreOrderModel {
   final String mobileNumber;
   final List<StoreOrderItem> items;
   final double advanceReceived;
+  /// Amount collected at delivery / closing (excluding advance).
+  final double actualPaid;
+  /// Difference forgiven at closing: balance due − [actualPaid].
+  final double discount;
+  /// How the closing amount was paid (Cash / UPI / Card / Bank).
+  final String paymentMode;
   final String status;
   final String notes;
   final DateTime createdAt;
   final String createdBy;
+  final DateTime? closedAt;
   final bool emailNotified;
   final String emailError;
   final PendingEmailDraft pendingEmail;
@@ -133,10 +150,14 @@ class StoreOrderModel {
     required this.mobileNumber,
     required this.items,
     this.advanceReceived = 0,
+    this.actualPaid = 0,
+    this.discount = 0,
+    this.paymentMode = '',
     this.status = StoreOrderStatus.pending,
     this.notes = '',
     required this.createdAt,
     this.createdBy = '',
+    this.closedAt,
     this.emailNotified = false,
     this.emailError = '',
     this.pendingEmail = const PendingEmailDraft(subject: '', content: '', recipients: []),
@@ -148,18 +169,30 @@ class StoreOrderModel {
   double get totalWeightGrams => items.fold(0.0, (sum, i) => sum + i.weightGrams);
   double get totalAmount => items.fold(0.0, (sum, i) => sum + i.lineTotal);
 
-  double get balanceAmount {
+  /// Remaining before applying closing payment / discount.
+  double get balanceBeforeClose {
     final balance = totalAmount - advanceReceived;
     return balance < 0 ? 0 : balance;
   }
+
+  double get balanceAmount {
+    final balance = totalAmount - advanceReceived - actualPaid - discount;
+    return balance < 0 ? 0 : balance;
+  }
+
+  double get totalCollected => advanceReceived + actualPaid;
 
   StoreOrderModel copyWith({
     String? customerName,
     String? mobileNumber,
     List<StoreOrderItem>? items,
     double? advanceReceived,
+    double? actualPaid,
+    double? discount,
+    String? paymentMode,
     String? status,
     String? notes,
+    DateTime? closedAt,
     bool? emailNotified,
     String? emailError,
     PendingEmailDraft? pendingEmail,
@@ -172,10 +205,14 @@ class StoreOrderModel {
       mobileNumber: mobileNumber ?? this.mobileNumber,
       items: items ?? this.items,
       advanceReceived: advanceReceived ?? this.advanceReceived,
+      actualPaid: actualPaid ?? this.actualPaid,
+      discount: discount ?? this.discount,
+      paymentMode: paymentMode ?? this.paymentMode,
       status: status ?? this.status,
       notes: notes ?? this.notes,
       createdAt: createdAt,
       createdBy: createdBy,
+      closedAt: closedAt ?? this.closedAt,
       emailNotified: emailNotified ?? this.emailNotified,
       emailError: emailError ?? this.emailError,
       pendingEmail: pendingEmail ?? this.pendingEmail,
@@ -202,10 +239,14 @@ class StoreOrderModel {
       mobileNumber: map['mobileNumber'] as String? ?? '',
       items: items,
       advanceReceived: (map['advanceReceived'] as num?)?.toDouble() ?? 0,
+      actualPaid: (map['actualPaid'] as num?)?.toDouble() ?? 0,
+      discount: (map['discount'] as num?)?.toDouble() ?? 0,
+      paymentMode: map['paymentMode'] as String? ?? '',
       status: map['status'] as String? ?? StoreOrderStatus.pending,
       notes: map['notes'] as String? ?? '',
       createdAt: DateTime.tryParse(map['createdAt'] as String? ?? '') ?? DateTime.now(),
       createdBy: map['createdBy'] as String? ?? '',
+      closedAt: DateTime.tryParse(map['closedAt'] as String? ?? ''),
       emailNotified: map['emailNotified'] as bool? ?? false,
       emailError: map['emailError'] as String? ?? '',
       pendingEmail: PendingEmailDraft.fromMap(
@@ -222,6 +263,9 @@ class StoreOrderModel {
         'mobileNumber': mobileNumber,
         'items': items.map((e) => e.toMap()).toList(),
         'advanceReceived': advanceReceived,
+        'actualPaid': actualPaid,
+        'discount': discount,
+        'paymentMode': paymentMode,
         'balanceAmount': balanceAmount,
         'totalAmount': totalAmount,
         'totalWeightGrams': totalWeightGrams,
@@ -229,6 +273,7 @@ class StoreOrderModel {
         'notes': notes,
         'createdAt': createdAt.toIso8601String(),
         'createdBy': createdBy,
+        if (closedAt != null) 'closedAt': closedAt!.toIso8601String(),
         if (deletedAt != null) 'deletedAt': deletedAt!.toIso8601String(),
       };
 }

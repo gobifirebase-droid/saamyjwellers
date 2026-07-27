@@ -9,6 +9,7 @@ import 'package:sammy_jewellers/features/admin/banners/admin_banners_screen.dart
 import 'package:sammy_jewellers/features/admin/emails/admin_pending_emails_screen.dart';
 import 'package:sammy_jewellers/features/admin/enquiries/admin_enquiries_screen.dart';
 import 'package:sammy_jewellers/features/admin/orders/admin_orders_screen.dart';
+import 'package:sammy_jewellers/features/admin/pawn/admin_pawn_screen.dart';
 import 'package:sammy_jewellers/features/admin/products/admin_products_screen.dart';
 import 'package:sammy_jewellers/features/admin/rates/admin_rate_history_screen.dart';
 import 'package:sammy_jewellers/features/admin/rates/admin_rates_screen.dart';
@@ -119,6 +120,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         subtitle: 'Offline product enquiries',
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const AdminEnquiriesScreen()),
+        ),
+      ),
+      _AdminAction(
+        icon: Icons.diamond_outlined,
+        title: 'Pawn / Pledge',
+        subtitle: 'Tickets · interest · redeem',
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminPawnScreen()),
         ),
       ),
       _AdminAction(

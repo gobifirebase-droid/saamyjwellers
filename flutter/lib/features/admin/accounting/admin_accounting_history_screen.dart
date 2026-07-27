@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
-import 'package:printing/printing.dart';
 import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
+import 'package:sammy_jewellers/core/widgets/admin_print_preview_screen.dart';
 import 'package:sammy_jewellers/data/models/accounting_models.dart';
 import 'package:sammy_jewellers/data/repositories/accounting_repository.dart';
 import 'package:sammy_jewellers/data/services/pdf_service.dart';
@@ -88,32 +88,26 @@ class _AdminAccountingHistoryScreenState extends State<AdminAccountingHistoryScr
       );
       return;
     }
-    try {
-      final filters = _filters;
-      await Printing.layoutPdf(
-        name: 'saamy_accounting_history.pdf',
-        onLayout: (_) => AccountingHistoryReportPdf.build(days: filtered, filters: filters),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Print failed: $e')));
-    }
+    final filters = _filters;
+    await AdminPrintPreviewScreen.open(
+      context,
+      title: 'Print accounting report',
+      fileName: 'saamy_accounting_history.pdf',
+      onLayout: (_) => AccountingHistoryReportPdf.build(days: filtered, filters: filters),
+    );
   }
 
   Future<void> _printSingleReport(FilteredAccountingDay filteredDay) async {
-    try {
-      final filters = AccountingHistoryFilters(
-        fromDate: AccountingModels.parseDayKey(filteredDay.day.businessDate),
-        toDate: AccountingModels.parseDayKey(filteredDay.day.businessDate),
-      );
-      await Printing.layoutPdf(
-        name: 'saamy_accounting_${filteredDay.day.businessDate}_v${filteredDay.day.closeVersion}.pdf',
-        onLayout: (_) => AccountingHistoryReportPdf.build(days: [filteredDay], filters: filters),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Print failed: $e')));
-    }
+    final filters = AccountingHistoryFilters(
+      fromDate: AccountingModels.parseDayKey(filteredDay.day.businessDate),
+      toDate: AccountingModels.parseDayKey(filteredDay.day.businessDate),
+    );
+    await AdminPrintPreviewScreen.open(
+      context,
+      title: 'Print day report',
+      fileName: 'saamy_accounting_${filteredDay.day.businessDate}_v${filteredDay.day.closeVersion}.pdf',
+      onLayout: (_) => AccountingHistoryReportPdf.build(days: [filteredDay], filters: filters),
+    );
   }
 
   Future<void> _clearHistory() async {

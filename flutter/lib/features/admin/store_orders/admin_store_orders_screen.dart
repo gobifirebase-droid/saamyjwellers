@@ -3,10 +3,12 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
+import 'package:sammy_jewellers/core/widgets/admin_print_preview_screen.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
 import 'package:sammy_jewellers/data/models/store_order_model.dart';
 import 'package:sammy_jewellers/data/repositories/rate_repository.dart';
 import 'package:sammy_jewellers/data/repositories/store_order_repository.dart';
+import 'package:sammy_jewellers/data/services/pdf_service.dart';
 import 'package:sammy_jewellers/features/admin/widgets/admin_show_deleted_bar.dart';
 
 /// Admin screen for offline / in-store orders taken manually at the counter.
@@ -15,7 +17,10 @@ import 'package:sammy_jewellers/features/admin/widgets/admin_show_deleted_bar.da
 /// checkouts) — this is for walk-in customers ordering an item to be made,
 /// where staff enter weight/wastage/making charges by hand.
 class AdminStoreOrdersScreen extends StatefulWidget {
-  const AdminStoreOrdersScreen({super.key});
+  const AdminStoreOrdersScreen({super.key, this.history = false});
+
+  /// When true, shows delivered/cancelled orders with search (history).
+  final bool history;
 
   @override
   State<AdminStoreOrdersScreen> createState() => _AdminStoreOrdersScreenState();
@@ -29,6 +34,17 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
   bool _searchVisible = false;
   bool _showDeleted = false;
 
+  bool get _isHistory => widget.history;
+
+  List<String> get _statusChoices =>
+      _isHistory ? StoreOrderStatus.history : StoreOrderStatus.current;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isHistory) _searchVisible = true;
+  }
+
   @override
   void dispose() {
     _searchCtrl.dispose();
@@ -39,6 +55,11 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
     final q = _searchQ.trim().toLowerCase();
     final qDigits = q.replaceAll(RegExp(r'\D'), '');
     return orders.where((o) {
+      if (_isHistory) {
+        if (!StoreOrderStatus.isHistory(o.status)) return false;
+      } else {
+        if (!StoreOrderStatus.isCurrent(o.status)) return false;
+      }
       if (_statusFilter != null && o.status != _statusFilter) return false;
       if (q.isEmpty) return true;
       final nameMatch = o.customerName.toLowerCase().contains(q);
@@ -144,8 +165,43 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
   }
 
   Future<void> _changeStatus(StoreOrderModel order, String status) async {
+    if (status == StoreOrderStatus.delivered) {
+      await _deliverAndClose(order);
+      return;
+    }
     try {
       await _repo.updateStatus(order.id, status);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+    }
+  }
+
+  Future<void> _deliverAndClose(StoreOrderModel order) async {
+    final result = await Navigator.of(context).push<_DeliverCloseResult>(
+      MaterialPageRoute(
+        builder: (_) => _DeliverCloseScreen(order: order),
+      ),
+    );
+    if (result == null || !mounted) return;
+    try {
+      await _repo.deliverAndClose(
+        id: order.id,
+        actualPaid: result.actualPaid,
+        discount: result.discount,
+        paymentMode: result.paymentMode,
+      );
+      if (!mounted) return;
+      final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.discount > 0
+                ? 'Delivered · paid ${currency.format(result.actualPaid)} · discount ${currency.format(result.discount)}'
+                : 'Order delivered and closed',
+          ),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
@@ -165,14 +221,35 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
     }
   }
 
+  Future<void> _printOrder(StoreOrderModel order) async {
+    await AdminPrintPreviewScreen.open(
+      context,
+      title: 'Print store order',
+      fileName: 'saamy_store_order_${order.id}.pdf',
+      onLayout: (_) => StoreOrderReceiptPdf.build(order: order),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
     final dateFmt = DateFormat('dd MMM yyyy, hh:mm a');
 
     return AdminPageScaffold(
-      title: 'Store Orders',
+      title: _isHistory ? 'Store order history' : 'Store Orders',
       actions: [
+        if (!_isHistory)
+          IconButton(
+            tooltip: 'Order history',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const AdminStoreOrdersScreen(history: true),
+                ),
+              );
+            },
+            icon: const Icon(Icons.history),
+          ),
         IconButton(
           tooltip: _searchVisible ? 'Hide search' : 'Search orders',
           onPressed: () => setState(() => _searchVisible = !_searchVisible),
@@ -182,7 +259,7 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
           ),
         ),
       ],
-      floatingActionButton: _showDeleted
+      floatingActionButton: (_showDeleted || _isHistory)
           ? null
           : FloatingActionButton.extended(
         onPressed: _openAdd,
@@ -205,6 +282,13 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
             return const Center(child: CircularProgressIndicator());
           }
           final allOrders = snap.data!;
+          final scoped = allOrders
+              .where(
+                (o) => _isHistory
+                    ? StoreOrderStatus.isHistory(o.status)
+                    : StoreOrderStatus.isCurrent(o.status),
+              )
+              .toList();
           final orders = _filtered(allOrders);
 
           return Column(
@@ -221,9 +305,11 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
                   child: TextField(
                     controller: _searchCtrl,
                     autofocus: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Search name, mobile or order ID',
-                      prefixIcon: Icon(Icons.search),
+                    decoration: InputDecoration(
+                      labelText: _isHistory
+                          ? 'Search history by name, mobile or order ID'
+                          : 'Search name, mobile or order ID',
+                      prefixIcon: const Icon(Icons.search),
                       isDense: true,
                     ),
                     onChanged: (v) => setState(() => _searchQ = v),
@@ -241,7 +327,7 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
                         selected: _statusFilter == null,
                         onTap: () => setState(() => _statusFilter = null),
                       ),
-                      for (final s in StoreOrderStatus.all)
+                      for (final s in _statusChoices)
                         Padding(
                           padding: const EdgeInsets.only(left: 8),
                           child: _StatusFilterChip(
@@ -259,25 +345,34 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    '${orders.length} of ${allOrders.length} order(s)',
+                    '${orders.length} of ${scoped.length} ${_isHistory ? 'history ' : ''}order(s)',
                     style: const TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                 ),
               ),
               Expanded(
-                child: allOrders.isEmpty
+                child: scoped.isEmpty
                     ? Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.storefront_outlined, size: 56, color: AppColors.gold.withValues(alpha: 0.7)),
+                            Icon(
+                              _isHistory ? Icons.history : Icons.storefront_outlined,
+                              size: 56,
+                              color: AppColors.gold.withValues(alpha: 0.7),
+                            ),
                             const SizedBox(height: 12),
                             Text(
-                              'No store orders yet',
+                              _isHistory ? 'No history orders yet' : 'No current store orders',
                               style: GoogleFonts.cinzel(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.deepGold),
                             ),
                             const SizedBox(height: 6),
-                            const Text('Tap "New order" to add a walk-in order.', style: TextStyle(color: Colors.black54)),
+                            Text(
+                              _isHistory
+                                  ? 'Delivered and cancelled orders appear here.'
+                                  : 'Tap "New order" to add a walk-in order.',
+                              style: const TextStyle(color: Colors.black54),
+                            ),
                           ],
                         ),
                       )
@@ -296,6 +391,7 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
                                 showDeleted: _showDeleted,
                                 onStatus: (s) => _changeStatus(order, s),
                                 onDelete: () => _delete(order),
+                                onPrint: () => _printOrder(order),
                                 onRestore: () => _restore(order),
                                 onResendEmail: () => _resendEmail(order),
                               );
@@ -338,6 +434,7 @@ class _StoreOrderCard extends StatelessWidget {
     required this.showDeleted,
     required this.onStatus,
     required this.onDelete,
+    required this.onPrint,
     required this.onRestore,
     required this.onResendEmail,
   });
@@ -348,6 +445,7 @@ class _StoreOrderCard extends StatelessWidget {
   final bool showDeleted;
   final ValueChanged<String> onStatus;
   final VoidCallback onDelete;
+  final VoidCallback onPrint;
   final VoidCallback onRestore;
   final VoidCallback onResendEmail;
 
@@ -411,6 +509,8 @@ class _StoreOrderCard extends StatelessWidget {
                     onDelete();
                   } else if (value == 'restore') {
                     onRestore();
+                  } else if (value == 'print') {
+                    onPrint();
                   } else if (value == 'resend_email') {
                     onResendEmail();
                   } else if (value.startsWith('status:')) {
@@ -418,6 +518,11 @@ class _StoreOrderCard extends StatelessWidget {
                   }
                 },
                 itemBuilder: (_) => [
+                  const PopupMenuItem(
+                    value: 'print',
+                    child: Text('Print order'),
+                  ),
+                  const PopupMenuDivider(),
                   if (!showDeleted) ...[
                     for (final s in StoreOrderStatus.all)
                       PopupMenuItem(value: 'status:$s', child: Text('Mark ${StoreOrderStatus.label(s)}')),
@@ -486,9 +591,20 @@ class _StoreOrderCard extends StatelessWidget {
               Text('Adv ${currency.format(order.advanceReceived)}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
             ],
           ),
+          if (order.status == StoreOrderStatus.delivered && (order.actualPaid > 0 || order.discount > 0)) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Paid ${currency.format(order.actualPaid)}'
+              '${order.discount > 0 ? ' · Discount ${currency.format(order.discount)}' : ''}'
+              '${order.paymentMode.isNotEmpty ? ' · ${order.paymentMode}' : ''}',
+              style: TextStyle(fontSize: 12, color: Colors.green.shade800, fontWeight: FontWeight.w600),
+            ),
+          ],
           const SizedBox(height: 2),
           Text(
-            'Balance due: ${currency.format(order.balanceAmount)}',
+            order.status == StoreOrderStatus.delivered
+                ? 'Closed · balance ${currency.format(order.balanceAmount)}'
+                : 'Balance due: ${currency.format(order.balanceAmount)}',
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
@@ -952,3 +1068,399 @@ class _ItemRowCard extends StatelessWidget {
     );
   }
 }
+
+class _DeliverCloseResult {
+  const _DeliverCloseResult({
+    required this.actualPaid,
+    required this.discount,
+    required this.paymentMode,
+  });
+
+  final double actualPaid;
+  final double discount;
+  final String paymentMode;
+}
+
+/// Full-page deliver & close — compact layout so fields fit without scrolling.
+class _DeliverCloseScreen extends StatefulWidget {
+  const _DeliverCloseScreen({required this.order});
+
+  final StoreOrderModel order;
+
+  @override
+  State<_DeliverCloseScreen> createState() => _DeliverCloseScreenState();
+}
+
+class _DeliverCloseScreenState extends State<_DeliverCloseScreen> {
+  static const _paymentModes = ['Cash', 'UPI', 'Card', 'Bank'];
+
+  late final TextEditingController _paidCtrl;
+  String _paymentMode = 'Cash';
+  String? _error;
+
+  StoreOrderModel get order => widget.order;
+  double get _balanceDue => order.balanceBeforeClose;
+
+  double get _paid {
+    return double.tryParse(_paidCtrl.text.trim()) ?? 0;
+  }
+
+  double get _discount => (_balanceDue - _paid).clamp(0.0, double.infinity);
+
+  @override
+  void initState() {
+    super.initState();
+    final due = _balanceDue;
+    _paidCtrl = TextEditingController(text: due == 0 ? '0' : due.toStringAsFixed(0));
+    _paidCtrl.addListener(() {
+      if (_error != null) {
+        setState(() => _error = null);
+      } else {
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _paidCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final paid = double.tryParse(_paidCtrl.text.trim());
+    if (paid == null || paid < 0) {
+      setState(() => _error = 'Enter a valid amount paid');
+      return;
+    }
+    if (paid > _balanceDue + 0.009) {
+      setState(() => _error = 'Amount paid cannot exceed balance due');
+      return;
+    }
+    Navigator.of(context).pop(
+      _DeliverCloseResult(
+        actualPaid: paid,
+        discount: (_balanceDue - paid).clamp(0.0, double.infinity),
+        paymentMode: _paymentMode,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+
+    return AdminPageScaffold(
+      title: 'Deliver & close',
+      bottomNavigationBar: keyboardOpen
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(context),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                          foregroundColor: AppColors.charcoal,
+                          side: BorderSide(color: AppColors.gold.withValues(alpha: 0.55)),
+                        ),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: FilledButton.icon(
+                        onPressed: _submit,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.deepGold,
+                          minimumSize: const Size.fromHeight(46),
+                        ),
+                        icon: const Icon(Icons.check_circle_outline),
+                        label: Text(
+                          'Deliver & close',
+                          style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+      body: SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, landscape ? 8 : 12, 16, keyboardOpen ? 8 : 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Customer header
+              Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: landscape || keyboardOpen ? 10 : 14,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF7A6210), AppColors.deepGold, AppColors.richGold],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.gold.withValues(alpha: 0.28),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.person_outline, color: Colors.white),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            order.customerName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.cinzel(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            order.mobileNumber,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.85),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(height: landscape || keyboardOpen ? 8 : 12),
+
+              // Amount summary — one row, no scroll
+              if (!keyboardOpen)
+                Row(
+                  children: [
+                    Expanded(
+                      child: _SummaryPill(
+                        label: 'Total',
+                        value: currency.format(order.totalAmount),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _SummaryPill(
+                        label: 'Advance',
+                        value: currency.format(order.advanceReceived),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _SummaryPill(
+                        label: 'Balance',
+                        value: currency.format(_balanceDue),
+                        emphasize: true,
+                      ),
+                    ),
+                  ],
+                ),
+              if (!keyboardOpen) SizedBox(height: landscape ? 10 : 14),
+
+              // Entry fields
+              Expanded(
+                child: Container(
+                  padding: EdgeInsets.all(landscape ? 12 : 14),
+                  decoration: adminPanelDecoration(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Closing details',
+                        style: GoogleFonts.cinzel(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                          color: AppColors.deepGold,
+                        ),
+                      ),
+                      SizedBox(height: landscape ? 8 : 12),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _paidCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              autofocus: true,
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                              decoration: const InputDecoration(
+                                labelText: 'Amount paid *',
+                                prefixText: '₹ ',
+                                isDense: true,
+                                filled: true,
+                                fillColor: Colors.white,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: InputDecorator(
+                              decoration: const InputDecoration(
+                                labelText: 'Discount',
+                                prefixText: '₹ ',
+                                isDense: true,
+                                filled: true,
+                                fillColor: AppColors.softGoldBg,
+                              ),
+                              child: Text(
+                                _discount == 0 ? '0' : _discount.toStringAsFixed(0),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16,
+                                  color: _discount > 0 ? Colors.orange.shade800 : AppColors.charcoal,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Discount = balance − amount paid',
+                        style: TextStyle(fontSize: 11, color: Colors.black.withValues(alpha: 0.45)),
+                      ),
+                      SizedBox(height: landscape ? 10 : 14),
+                      Text(
+                        'Payment mode',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.black.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final mode in _paymentModes)
+                            ChoiceChip(
+                              label: Text(mode),
+                              selected: _paymentMode == mode,
+                              onSelected: (_) => setState(() => _paymentMode = mode),
+                              selectedColor: AppColors.gold.withValues(alpha: 0.4),
+                              backgroundColor: Colors.white,
+                              side: BorderSide(color: AppColors.gold.withValues(alpha: 0.45)),
+                              labelStyle: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
+                                color: _paymentMode == mode ? AppColors.charcoal : Colors.black54,
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 10),
+                        Text(_error!, style: TextStyle(color: Colors.red.shade700, fontSize: 12)),
+                      ],
+                      const Spacer(),
+                      if (keyboardOpen)
+                        FilledButton.icon(
+                          onPressed: _submit,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.deepGold,
+                            minimumSize: const Size.fromHeight(44),
+                          ),
+                          icon: const Icon(Icons.check_circle_outline),
+                          label: const Text('Deliver & close'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SummaryPill extends StatelessWidget {
+  const _SummaryPill({
+    required this.label,
+    required this.value,
+    this.emphasize = false,
+  });
+
+  final String label;
+  final String value;
+  final bool emphasize;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: emphasize ? AppColors.champagne : Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: emphasize
+              ? AppColors.gold.withValues(alpha: 0.55)
+              : AppColors.gold.withValues(alpha: 0.28),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label.toUpperCase(),
+            style: TextStyle(
+              fontSize: 9,
+              letterSpacing: 0.5,
+              fontWeight: FontWeight.w800,
+              color: Colors.black.withValues(alpha: 0.45),
+            ),
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: emphasize ? AppColors.deepGold : AppColors.charcoal,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+

@@ -16,6 +16,7 @@ class ProductCatalog {
     'Rings',
     'Necklaces',
     'Antique Haram',
+    'Bridal Sets',
     'Bracelets',
     'Coins',
     'Pendants',
@@ -29,6 +30,7 @@ class ProductCatalog {
     'Rings',
     'Necklaces',
     'Antique Haram',
+    'Bridal Sets',
     'Bracelets',
     'Coins',
     'Pendants',
@@ -57,10 +59,11 @@ class ProductCatalog {
     final c = category ?? '';
     return categoriesMatch(c, 'Necklaces') ||
         categoriesMatch(c, 'Chains') ||
-        categoriesMatch(c, 'Antique Haram');
+        categoriesMatch(c, 'Antique Haram') ||
+        categoriesMatch(c, 'Bridal Sets');
   }
 
-  /// Preview / crop frame: portrait for necklaces & chains, wide for others.
+  /// Preview / crop frame: portrait for necklaces, chains, haram & bridal sets.
   static double imageBoxAspectRatio(String? category) =>
       isFullLengthCategory(category) ? 3 / 4 : 16 / 10;
 }
@@ -463,6 +466,8 @@ class ProductRepository {
       final product = ProductModel.fromMap(doc.id, doc.data());
       if (product.isDeleted) continue;
       final next = product.withRecalculatedPrice(rates);
+      // Skip no-op writes when stored price already matches.
+      if ((next.price - product.price).abs() < 0.005) continue;
       batch ??= _db.batch();
       batch!.update(doc.reference, {'price': next.price});
       ops++;
@@ -473,7 +478,12 @@ class ProductRepository {
     return updated;
   }
 
-  bool matchesBulkFilter(Map<String, dynamic> data, {String? category, String? bannerType}) {
+  bool matchesBulkFilter(
+    Map<String, dynamic> data, {
+    String? category,
+    String? bannerType,
+    String? forAudience,
+  }) {
     if (SoftDelete.parseDeletedAt(data['deletedAt']) != null) return false;
     if (category != null && category.isNotEmpty && category != 'All') {
       if (!ProductCatalog.categoriesMatch(data['category'] as String? ?? '', category)) {
@@ -485,20 +495,57 @@ class ProductRepository {
       final want = ProductBannerType.normalize(bannerType);
       if (stored.toLowerCase() != want.toLowerCase()) return false;
     }
+    if (forAudience != null && forAudience.isNotEmpty && forAudience != 'All') {
+      final code = ProductAudience.fromCode(data['forAudience'] as String?).code;
+      final want = ProductAudience.fromCode(forAudience).code;
+      if (want == ProductAudience.men.code) {
+        if (code != ProductAudience.men.code && code != ProductAudience.both.code) {
+          return false;
+        }
+      } else if (want == ProductAudience.women.code) {
+        if (code != ProductAudience.women.code && code != ProductAudience.both.code) {
+          return false;
+        }
+      } else if (code != want) {
+        return false;
+      }
+    }
     return true;
   }
 
-  Future<int> countProductsMatching({String? category, String? bannerType}) async {
+  Future<int> countProductsMatching({
+    String? category,
+    String? bannerType,
+    String? forAudience,
+  }) async {
     final snap = await _products.get();
     return snap.docs
-        .where((doc) => matchesBulkFilter(doc.data(), category: category, bannerType: bannerType))
+        .where(
+          (doc) => matchesBulkFilter(
+            doc.data(),
+            category: category,
+            bannerType: bannerType,
+            forAudience: forAudience,
+          ),
+        )
         .length;
   }
 
-  Future<int> deleteProductsMatching({String? category, String? bannerType}) async {
+  Future<int> deleteProductsMatching({
+    String? category,
+    String? bannerType,
+    String? forAudience,
+  }) async {
     final snap = await _products.get();
     final refs = snap.docs
-        .where((doc) => matchesBulkFilter(doc.data(), category: category, bannerType: bannerType))
+        .where(
+          (doc) => matchesBulkFilter(
+            doc.data(),
+            category: category,
+            bannerType: bannerType,
+            forAudience: forAudience,
+          ),
+        )
         .map((doc) => doc.reference)
         .toList();
     final mark = {
@@ -528,6 +575,7 @@ class ProductRepository {
   Future<int> bulkUpdateProductsMatching({
     String? category,
     String? bannerType,
+    String? forAudience,
     required Map<String, dynamic> patch,
     required MetalRates rates,
   }) async {
@@ -537,7 +585,14 @@ class ProductRepository {
     final updates = <DocumentReference<Map<String, dynamic>>, Map<String, dynamic>>{};
 
     for (final doc in snap.docs) {
-      if (!matchesBulkFilter(doc.data(), category: category, bannerType: bannerType)) continue;
+      if (!matchesBulkFilter(
+        doc.data(),
+        category: category,
+        bannerType: bannerType,
+        forAudience: forAudience,
+      )) {
+        continue;
+      }
       try {
         final data = Map<String, dynamic>.from(doc.data());
         final merged = <String, dynamic>{...data, ...patch};

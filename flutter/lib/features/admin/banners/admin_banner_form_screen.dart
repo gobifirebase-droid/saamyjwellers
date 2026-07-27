@@ -19,18 +19,20 @@ class AdminBannerFormScreen extends StatefulWidget {
 
 class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _typeCtrl = TextEditingController();
   final _titleCtrl = TextEditingController();
   final _subtitleCtrl = TextEditingController();
   final _emojiCtrl = TextEditingController();
   final _sortCtrl = TextEditingController();
   final _repo = BannerRepository();
 
-  String _bannerType = ProductBannerType.bestSellers;
   String _colorHex = '#6B1E2A';
   String _imageUrl = '';
   bool _active = true;
   Uint8List? _pendingBytes;
   bool _saving = false;
+  List<String> _knownTypes = ProductBannerType.bannerChoices;
+  String? _lastSyncedTitleFromType;
 
   bool get _isEdit => widget.banner != null;
 
@@ -47,28 +49,45 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
     super.initState();
     final b = widget.banner;
     if (b != null) {
+      final type = ProductBannerType.normalize(
+        b.type,
+        fallback: ProductBannerType.bestSellers,
+      );
+      _typeCtrl.text = type;
       _titleCtrl.text = b.title;
       _subtitleCtrl.text = b.subtitle;
-      _bannerType = ProductBannerType.normalize(b.type, fallback: ProductBannerType.bestSellers);
-      if (!ProductBannerType.bannerChoices.contains(_bannerType)) {
-        _bannerType = ProductBannerType.bestSellers;
-      }
       _emojiCtrl.text = b.emoji;
       _sortCtrl.text = b.sortOrder.toString();
       _colorHex = b.colorHex;
       _imageUrl = b.imageUrl;
       _active = b.active;
+      _lastSyncedTitleFromType = type;
     } else {
       _emojiCtrl.text = '✨';
       _sortCtrl.text = '1';
-      _bannerType = ProductBannerType.bestSellers;
-      _titleCtrl.text = ProductBannerType.bestSellers;
-      _subtitleCtrl.text = 'Customer favourites from Saamy Jewellers';
+      _typeCtrl.text = '';
+    }
+    _loadKnownTypes();
+  }
+
+  Future<void> _loadKnownTypes() async {
+    try {
+      final live = await _repo.fetchDistinctTypes();
+      if (!mounted) return;
+      setState(() {
+        _knownTypes = ProductBannerType.mergeChoices(
+          liveTypes: live,
+          includeNormal: false,
+        );
+      });
+    } catch (_) {
+      // Keep built-in defaults.
     }
   }
 
   @override
   void dispose() {
+    _typeCtrl.dispose();
     _titleCtrl.dispose();
     _subtitleCtrl.dispose();
     _emojiCtrl.dispose();
@@ -82,10 +101,45 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
     setState(() => _pendingBytes = bytes);
   }
 
+  void _maybeSyncTitleFromType(String type) {
+    final title = _titleCtrl.text.trim();
+    if (title.isEmpty ||
+        title == _lastSyncedTitleFromType ||
+        _knownTypes.any((t) => ProductBannerType.typeKey(t) == ProductBannerType.typeKey(title))) {
+      _titleCtrl.text = type;
+      _lastSyncedTitleFromType = type;
+    }
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+
+    final type = ProductBannerType.normalize(_typeCtrl.text.trim(), fallback: '');
+    if (type.isEmpty || ProductBannerType.isNormal(type)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a banner type (not Normal)')),
+      );
+      return;
+    }
+
     setState(() => _saving = true);
     try {
+      final taken = await _repo.isTypeTaken(
+        type,
+        excludingBannerId: widget.banner?.id,
+      );
+      if (taken) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Banner type "$type" already exists. Use a different type.',
+            ),
+          ),
+        );
+        return;
+      }
+
       var imageUrl = _imageUrl;
       if (_pendingBytes != null) {
         imageUrl = await uploadPickedImage(bytes: _pendingBytes!) ?? imageUrl;
@@ -95,7 +149,7 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
         id: widget.banner?.id ?? '',
         title: _titleCtrl.text.trim(),
         subtitle: _subtitleCtrl.text.trim(),
-        type: _bannerType,
+        type: type,
         imageUrl: imageUrl,
         emoji: _emojiCtrl.text.trim().isEmpty ? '✨' : _emojiCtrl.text.trim(),
         colorHex: _colorHex,
@@ -131,6 +185,10 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete banner?'),
+        content: const Text(
+          'Products tagged with this type keep their tag. '
+          'They stay in the catalog but won’t open from a home banner until you add this type again.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
@@ -182,29 +240,55 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
                 label: Text(isMobileDevice ? 'Add image from gallery' : 'Choose image from folders'),
               ),
               const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                key: ValueKey('banner-type-$_bannerType'),
-                initialValue: ProductBannerType.bannerChoices.contains(_bannerType)
-                    ? _bannerType
-                    : ProductBannerType.bestSellers,
+              TextFormField(
+                controller: _typeCtrl,
+                textCapitalization: TextCapitalization.words,
                 decoration: const InputDecoration(
-                  labelText: 'Banner type',
-                  helperText: 'Must match product Banner type to show related products',
+                  labelText: 'Banner type *',
+                  helperText:
+                      'Free text (e.g. Men Collection). Must be unique. Tag products with the same type.',
                 ),
-                items: ProductBannerType.bannerChoices
-                    .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                    .toList(),
+                validator: (v) {
+                  final t = (v ?? '').trim();
+                  if (t.isEmpty) return 'Required';
+                  if (ProductBannerType.isNormal(t)) {
+                    return 'Use a collection name, not Normal';
+                  }
+                  return null;
+                },
                 onChanged: (v) {
-                  if (v == null) return;
-                  setState(() {
-                    _bannerType = v;
-                    if (_titleCtrl.text.trim().isEmpty ||
-                        ProductBannerType.bannerChoices.contains(_titleCtrl.text.trim())) {
-                      _titleCtrl.text = v;
-                    }
-                  });
+                  final trimmed = v.trim();
+                  if (trimmed.isNotEmpty) {
+                    _maybeSyncTitleFromType(
+                      ProductBannerType.normalize(trimmed, fallback: trimmed),
+                    );
+                  }
                 },
               ),
+              if (_knownTypes.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Type suggestions (each type can only have one banner)',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final t in _knownTypes)
+                      ActionChip(
+                        label: Text(t, style: const TextStyle(fontSize: 12)),
+                        onPressed: () {
+                          setState(() {
+                            _typeCtrl.text = t;
+                            _maybeSyncTitleFromType(t);
+                          });
+                        },
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               TextFormField(
                 controller: _titleCtrl,
@@ -238,7 +322,7 @@ class _AdminBannerFormScreenState extends State<AdminBannerFormScreen> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                initialValue: _colorHex,
+                initialValue: _colors.values.contains(_colorHex) ? _colorHex : _colors.values.first,
                 decoration: const InputDecoration(labelText: 'Banner color'),
                 items: _colors.entries
                     .map((e) => DropdownMenuItem(value: e.value, child: Text(e.key)))

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:sammy_jewellers/core/firestore/firestore_paths.dart';
 import 'package:sammy_jewellers/data/models/product_model.dart';
@@ -43,8 +45,8 @@ class RateRepository {
     });
   }
 
-  /// Updates the live rate, appends a history entry, and recalculates every
-  /// product's stored price from the new rate.
+  /// Saves the live rate + history immediately, then recalculates stored
+  /// product prices in the background (catalog already prices from live rates).
   Future<void> updateRates(MetalRates rates, {String? updatedBy}) async {
     final now = DateTime.now();
     final payload = {
@@ -53,9 +55,23 @@ class RateRepository {
       if (updatedBy != null && updatedBy.trim().isNotEmpty) 'updatedBy': updatedBy.trim(),
     };
 
-    await _currentRef.set(payload);
-    await _historyRef.add({...payload, 'createdAt': FieldValue.serverTimestamp()});
-    await _products.recalculateAllProductPrices(MetalRates.fromMap(payload));
+    await Future.wait([
+      _currentRef.set(payload),
+      _historyRef.add({...payload, 'createdAt': FieldValue.serverTimestamp()}),
+    ]);
+
+    // Don't block Save on rewriting every product — catalog uses live rates.
+    final priced = MetalRates.fromMap(payload);
+    unawaited(
+      _products.recalculateAllProductPrices(priced).catchError((Object e, StackTrace st) {
+        assert(() {
+          // ignore: avoid_print
+          print('Background product price recalculation failed: $e\n$st');
+          return true;
+        }());
+        return 0;
+      }),
+    );
   }
 
   Stream<List<MetalRatesHistoryEntry>> watchRateHistory({int limit = 50}) {

@@ -30,17 +30,17 @@ class _CartScreenState extends State<CartScreen> {
   final _orderRepository = OrderRepository();
   final _enquiryRepository = EnquiryRepository();
   final _shopSettingsRepository = ShopSettingsRepository();
-  // Cached once so cart-quantity setStates don't resubscribe the stream.
   late final Stream<ShopSettings> _shopSettingsStream =
       _shopSettingsRepository.watch();
 
-  Future<void> _showInterestThanks() async {
+  Future<void> _showInterestThanks({String customerName = ''}) async {
     if (!mounted) return;
     final settings = await _shopSettingsRepository.get();
     if (!mounted) return;
     await showEnquirySubmittedDialog(
       context: context,
       settings: settings,
+      customerName: customerName,
     );
   }
 
@@ -70,8 +70,7 @@ class _CartScreenState extends State<CartScreen> {
       );
       cart.clear();
       if (!mounted) return;
-      // Shop email is sent in the background by the repository.
-      await _showInterestThanks();
+      await _showInterestThanks(customerName: details.name);
       if (!mounted) return;
       Navigator.of(context).pop();
     } catch (e) {
@@ -150,6 +149,7 @@ class _CartScreenState extends State<CartScreen> {
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
     final isWideScreen = AppResponsive.of(context).isTablet ||
         AppResponsive.of(context).isDesktop;
+    final itemCount = cart.items.fold<int>(0, (s, i) => s + i.quantity);
 
     return Scaffold(
       backgroundColor: AppColors.cream,
@@ -163,13 +163,7 @@ class _CartScreenState extends State<CartScreen> {
         ),
         flexibleSpace: const DecoratedBox(
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Color(0xFF7A6210),
-                AppColors.deepGold,
-                AppColors.richGold,
-              ],
-            ),
+            gradient: LinearGradient(colors: AppColors.headerGradient),
           ),
         ),
       ),
@@ -187,29 +181,67 @@ class _CartScreenState extends State<CartScreen> {
         ),
         child: cart.items.isEmpty
             ? Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.shopping_bag_outlined,
-                      size: 56,
-                      color: AppColors.gold.withValues(alpha: 0.7),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Your cart is empty',
-                      style: GoogleFonts.cinzel(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.deepGold,
+                child: Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 88,
+                        height: 88,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            colors: [
+                              AppColors.champagne,
+                              AppColors.softGoldBg,
+                            ],
+                          ),
+                          border: Border.all(
+                            color: AppColors.gold.withValues(alpha: 0.55),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: AppColors.gold.withValues(alpha: 0.2),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Icon(
+                          Icons.shopping_bag_outlined,
+                          size: 40,
+                          color: AppColors.deepGold.withValues(alpha: 0.85),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Add jewellery from the catalogue',
-                      style: TextStyle(color: Colors.black54),
-                    ),
-                  ],
+                      const SizedBox(height: 18),
+                      Text(
+                        'Your cart is empty',
+                        style: GoogleFonts.cinzel(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.deepGold,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Browse the catalogue and add pieces you love.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          height: 1.35,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      OutlinedButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: Text(
+                          'Continue shopping',
+                          style: GoogleFonts.cinzel(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               )
             : StreamBuilder<ShopSettings>(
@@ -221,11 +253,78 @@ class _CartScreenState extends State<CartScreen> {
                   );
                   final content = Column(
                     children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            gradient: LinearGradient(
+                              colors: [
+                                Colors.white,
+                                AppColors.champagne.withValues(alpha: 0.9),
+                              ],
+                            ),
+                            border: Border.all(
+                              color: AppColors.gold.withValues(alpha: 0.5),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                canBuy
+                                    ? Icons.shopping_bag_outlined
+                                    : Icons.support_agent_outlined,
+                                color: AppColors.deepGold,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      canBuy
+                                          ? 'Ready to order'
+                                          : 'Share your interest',
+                                      style: GoogleFonts.cinzel(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                        color: AppColors.charcoal,
+                                      ),
+                                    ),
+                                    Text(
+                                      '$itemCount item${itemCount == 1 ? '' : 's'} · Pay at store',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.black.withValues(
+                                          alpha: 0.55,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                       if (!settings.onlineMode)
-                        Material(
-                          color: AppColors.softGoldBg,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                            decoration: BoxDecoration(
+                              color: AppColors.softGoldBg,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: AppColors.gold.withValues(alpha: 0.45),
+                              ),
+                            ),
                             child: Row(
                               children: [
                                 const Icon(
@@ -252,9 +351,10 @@ class _CartScreenState extends State<CartScreen> {
                         ),
                       Expanded(
                         child: ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                           itemCount: cart.items.length,
-                          separatorBuilder: (_, i) => const SizedBox(height: 12),
+                          separatorBuilder: (_, i) =>
+                              const SizedBox(height: 12),
                           itemBuilder: (context, index) {
                             final item = cart.items[index];
                             return CartItemTile(
@@ -273,21 +373,20 @@ class _CartScreenState extends State<CartScreen> {
                         ),
                       ),
                       Container(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
                         decoration: BoxDecoration(
                           gradient: const LinearGradient(
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
-                            colors: [
-                              Color(0xFF7A6210),
-                              AppColors.deepGold,
-                              AppColors.richGold,
-                            ],
+                            colors: AppColors.headerGradient,
+                          ),
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(22),
                           ),
                           boxShadow: [
                             BoxShadow(
                               color: AppColors.gold.withValues(alpha: 0.35),
-                              blurRadius: 14,
+                              blurRadius: 16,
                               offset: const Offset(0, -4),
                             ),
                           ],
@@ -317,7 +416,7 @@ class _CartScreenState extends State<CartScreen> {
                                         currency.format(cart.total),
                                         maxLines: 1,
                                         style: GoogleFonts.cinzel(
-                                          fontSize: 20,
+                                          fontSize: 22,
                                           fontWeight: FontWeight.w700,
                                           color: AppColors.lightGold,
                                         ),
@@ -336,7 +435,10 @@ class _CartScreenState extends State<CartScreen> {
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: Colors.white,
                                     foregroundColor: AppColors.deepGold,
-                                    minimumSize: const Size(0, 48),
+                                    minimumSize: const Size(0, 50),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
                                   ),
                                   child: _buying
                                       ? const SizedBox(

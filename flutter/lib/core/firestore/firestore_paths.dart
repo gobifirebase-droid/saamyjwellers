@@ -12,9 +12,11 @@ class FirestorePaths {
   static const orders = 'orders';
   static const storeOrders = 'store_orders';
   static const enquiries = 'enquiries';
+  static const pawnTickets = 'pawn_tickets';
 
   static const meta = 'meta';
   static const productCodeCounterDoc = 'product_code_counter';
+  static const pawnTicketCounterDoc = 'pawn_ticket_counter';
   static const catalogDisplayDoc = 'catalog_display';
   static const shopSettingsDoc = 'shop_settings';
 

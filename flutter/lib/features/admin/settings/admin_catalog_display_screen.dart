@@ -152,7 +152,7 @@ class _AdminCatalogDisplayScreenState extends State<AdminCatalogDisplayScreen> {
   String _subtitleFor(String key) {
     switch (key) {
       case CatalogDisplaySettings.total:
-        return 'Live total with per-card 916 / 24ct switch';
+        return 'Live total; 916 / 24ct switch on coins only';
       case CatalogDisplaySettings.forAudience:
         return 'Men / Women / Both / Kids';
       case CatalogDisplaySettings.productId:

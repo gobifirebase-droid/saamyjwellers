@@ -5,6 +5,7 @@ class ShopSettings {
   const ShopSettings({
     this.onlineMode = true,
     this.allowProductBuyOverride = false,
+    this.homeDefaultCategory = defaultHomeCategory,
     this.enquiryNotifyEmail = defaultEnquiryNotifyEmail,
     this.orderNotifyEmail = defaultOrderNotifyEmail,
     this.storeContactEmail = defaultStoreContactEmail,
@@ -15,6 +16,7 @@ class ShopSettings {
     this.emailJsPrivateKey = '',
   });
 
+  static const defaultHomeCategory = 'Earrings';
   static const defaultEnquiryNotifyEmail = 'gobifirebase@gmail.com';
   static const defaultOrderNotifyEmail = 'gobifirebase@gmail.com';
   static const defaultStoreContactEmail = 'gobifirebase@gmail.com';
@@ -30,6 +32,10 @@ class ShopSettings {
   /// When store is offline: if true, products marked [ProductModel.allowBuyWhenOffline]
   /// can still be bought. If false, all products stay enquiry-only.
   final bool allowProductBuyOverride;
+
+  /// Catalog chip selected on first home load (e.g. Chains, Earrings).
+  /// Empty / unset resolves to [defaultHomeCategory] (Earrings).
+  final String homeDefaultCategory;
 
   /// Inbox(es) for product-enquiry emails (comma / semicolon / newline separated).
   final String enquiryNotifyEmail;
@@ -56,6 +62,14 @@ class ShopSettings {
       emailJsServiceId.trim().isNotEmpty &&
       emailJsTemplateId.trim().isNotEmpty &&
       emailJsPublicKey.trim().isNotEmpty;
+
+  /// Category chip to land on when the home catalog first opens.
+  String get effectiveHomeDefaultCategory {
+    final raw = homeDefaultCategory.trim();
+    if (raw.isEmpty) return defaultHomeCategory;
+    final normalized = ProductModel.normalizeCategory(raw);
+    return normalized.isEmpty ? defaultHomeCategory : normalized;
+  }
 
   /// Effective buy vs enquire for a product under current store settings.
   ///
@@ -134,9 +148,15 @@ class ShopSettings {
     );
     final orderRaw = (map['orderNotifyEmail'] as String?)?.trim() ?? '';
     final order = orderRaw.isEmpty ? enquiry : orderRaw;
+    final homeRaw = (map['homeDefaultCategory'] as String?)?.trim() ?? '';
+    final home = homeRaw.isEmpty
+        ? defaultHomeCategory
+        : ProductModel.normalizeCategory(homeRaw);
     return ShopSettings(
       onlineMode: map['onlineMode'] as bool? ?? true,
       allowProductBuyOverride: map['allowProductBuyOverride'] as bool? ?? false,
+      homeDefaultCategory:
+          home.isEmpty ? defaultHomeCategory : home,
       enquiryNotifyEmail: enquiry,
       orderNotifyEmail: order,
       storeContactEmail: _orDefault(
@@ -171,6 +191,7 @@ class ShopSettings {
   Map<String, dynamic> toMap() => {
         'onlineMode': onlineMode,
         'allowProductBuyOverride': allowProductBuyOverride,
+        'homeDefaultCategory': effectiveHomeDefaultCategory,
         'enquiryNotifyEmail': normalizeEmailList(enquiryNotifyEmail),
         'orderNotifyEmail': normalizeEmailList(orderNotifyEmail),
         'storeContactEmail': storeContactEmail.trim(),
@@ -185,6 +206,7 @@ class ShopSettings {
   ShopSettings copyWith({
     bool? onlineMode,
     bool? allowProductBuyOverride,
+    String? homeDefaultCategory,
     String? enquiryNotifyEmail,
     String? orderNotifyEmail,
     String? storeContactEmail,
@@ -198,6 +220,8 @@ class ShopSettings {
         onlineMode: onlineMode ?? this.onlineMode,
         allowProductBuyOverride:
             allowProductBuyOverride ?? this.allowProductBuyOverride,
+        homeDefaultCategory:
+            homeDefaultCategory ?? this.homeDefaultCategory,
         enquiryNotifyEmail: enquiryNotifyEmail ?? this.enquiryNotifyEmail,
         orderNotifyEmail: orderNotifyEmail ?? this.orderNotifyEmail,
         storeContactEmail: storeContactEmail ?? this.storeContactEmail,

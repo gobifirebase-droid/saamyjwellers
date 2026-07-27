@@ -11,6 +11,7 @@ class AdminPageScaffold extends StatelessWidget {
     this.actions,
     this.floatingActionButton,
     this.bottomNavigationBar,
+    this.resizeToAvoidBottomInset = true,
   });
 
   final String title;
@@ -18,11 +19,13 @@ class AdminPageScaffold extends StatelessWidget {
   final List<Widget>? actions;
   final Widget? floatingActionButton;
   final Widget? bottomNavigationBar;
+  final bool resizeToAvoidBottomInset;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.cream,
+      resizeToAvoidBottomInset: resizeToAvoidBottomInset,
       appBar: AppBar(
         title: FittedBox(
           fit: BoxFit.scaleDown,

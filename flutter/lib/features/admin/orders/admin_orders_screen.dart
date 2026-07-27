@@ -3,13 +3,18 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/core/widgets/admin_page_scaffold.dart';
+import 'package:sammy_jewellers/core/widgets/admin_print_preview_screen.dart';
 import 'package:sammy_jewellers/core/widgets/product_image.dart';
 import 'package:sammy_jewellers/data/models/cart_item.dart';
 import 'package:sammy_jewellers/data/repositories/order_repository.dart';
+import 'package:sammy_jewellers/data/services/pdf_service.dart';
 import 'package:sammy_jewellers/features/admin/widgets/admin_show_deleted_bar.dart';
 
 class AdminOrdersScreen extends StatefulWidget {
-  const AdminOrdersScreen({super.key});
+  const AdminOrdersScreen({super.key, this.history = false});
+
+  /// When true, shows delivered/cancelled orders with search (history).
+  final bool history;
 
   @override
   State<AdminOrdersScreen> createState() => _AdminOrdersScreenState();
@@ -34,6 +39,12 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
   DateTime? _toDate;
   bool _filtersVisible = false;
   bool _showDeleted = false;
+  String? _statusFilter;
+
+  bool get _isHistory => widget.history;
+
+  List<String> get _statusChoices =>
+      _isHistory ? OrderStatus.history : OrderStatus.current;
 
   bool get _hasActiveFilters =>
       _orderIdQ.trim().isNotEmpty ||
@@ -43,7 +54,14 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
       _cityQ.trim().isNotEmpty ||
       _pincodeQ.trim().isNotEmpty ||
       _fromDate != null ||
-      _toDate != null;
+      _toDate != null ||
+      _statusFilter != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isHistory) _filtersVisible = true;
+  }
 
   @override
   void dispose() {
@@ -70,6 +88,12 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
     final to = _toDate == null ? null : _dateOnly(_toDate!);
 
     return orders.where((o) {
+      if (_isHistory) {
+        if (!OrderStatus.isHistory(o.status)) return false;
+      } else {
+        if (!OrderStatus.isCurrent(o.status)) return false;
+      }
+      if (_statusFilter != null && o.status != _statusFilter) return false;
       if (orderIdQ.isNotEmpty && !o.id.toLowerCase().contains(orderIdQ)) {
         return false;
       }
@@ -117,6 +141,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
       _pincodeQ = '';
       _fromDate = null;
       _toDate = null;
+      _statusFilter = null;
     });
   }
 
@@ -239,8 +264,20 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
     final dateFmt = DateFormat('dd MMM yyyy, hh:mm a');
 
     return AdminPageScaffold(
-      title: 'Orders',
+      title: _isHistory ? 'Order history' : 'Orders',
       actions: [
+        if (!_isHistory)
+          IconButton(
+            tooltip: 'Order history',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const AdminOrdersScreen(history: true),
+                ),
+              );
+            },
+            icon: const Icon(Icons.history),
+          ),
         IconButton(
           tooltip: _showDeleted ? 'Clear deleted forever' : 'Move all live orders to deleted',
           onPressed: _clearAllOrders,
@@ -274,6 +311,13 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
             return const Center(child: CircularProgressIndicator());
           }
           final allOrders = snap.data!;
+          final scoped = allOrders
+              .where(
+                (o) => _isHistory
+                    ? OrderStatus.isHistory(o.status)
+                    : OrderStatus.isCurrent(o.status),
+              )
+              .toList();
           final orders = _filtered(allOrders);
 
           return Column(
@@ -283,6 +327,37 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                 onChanged: (v) => setState(() => _showDeleted = v),
                 onClearDeleted: _clearDeleted,
                 clearEnabled: allOrders.isNotEmpty,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                child: SizedBox(
+                  height: 34,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('All', style: TextStyle(fontSize: 12)),
+                        selected: _statusFilter == null,
+                        onSelected: (_) => setState(() => _statusFilter = null),
+                        selectedColor: AppColors.gold.withValues(alpha: 0.35),
+                        backgroundColor: Colors.white,
+                        side: BorderSide(color: AppColors.gold.withValues(alpha: 0.5)),
+                      ),
+                      for (final s in _statusChoices)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: ChoiceChip(
+                            label: Text(OrderStatus.label(s), style: const TextStyle(fontSize: 12)),
+                            selected: _statusFilter == s,
+                            onSelected: (_) => setState(() => _statusFilter = s),
+                            selectedColor: AppColors.gold.withValues(alpha: 0.35),
+                            backgroundColor: Colors.white,
+                            side: BorderSide(color: AppColors.gold.withValues(alpha: 0.5)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
               if (_filtersVisible)
                 Padding(
@@ -382,36 +457,43 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                     ),
                   ),
                 ),
-              if (_filtersVisible || _hasActiveFilters)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      '${orders.length} of ${allOrders.length} orders',
-                      style: const TextStyle(fontSize: 12, color: Colors.black54),
-                    ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${orders.length} of ${scoped.length} ${_isHistory ? 'history ' : ''}orders',
+                    style: const TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                 ),
+              ),
               Expanded(
-                child: allOrders.isEmpty
+                child: scoped.isEmpty
                     ? Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.receipt_long_outlined,
+                              _isHistory ? Icons.history : Icons.receipt_long_outlined,
                               size: 56,
                               color: AppColors.gold.withValues(alpha: 0.7),
                             ),
                             const SizedBox(height: 12),
                             Text(
-                              'No orders yet',
+                              _isHistory ? 'No history orders yet' : 'No current orders',
                               style: GoogleFonts.cinzel(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w600,
                                 color: AppColors.deepGold,
                               ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _isHistory
+                                  ? 'Delivered and cancelled orders appear here.'
+                                  : 'New online orders stay here until delivered or cancelled.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.black54),
                             ),
                           ],
                         ),
@@ -548,7 +630,7 @@ class _StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = status.isEmpty ? 'placed' : status;
+    final label = OrderStatus.label(status);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
@@ -582,6 +664,15 @@ class _OrderDetailScreen extends StatelessWidget {
   final OrderRepository repo;
   final bool showingDeletedList;
 
+  Future<void> _printOrder(BuildContext context, OrderModel order) async {
+    await AdminPrintPreviewScreen.open(
+      context,
+      title: 'Print order',
+      fileName: 'saamy_order_${order.id}.pdf',
+      onLayout: (_) => OrderReceiptPdf.build(order: order),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
@@ -613,6 +704,11 @@ class _OrderDetailScreen extends StatelessWidget {
               ),
             ),
             actions: [
+              IconButton(
+                tooltip: 'Print order',
+                onPressed: () => _printOrder(context, order),
+                icon: const Icon(Icons.print_outlined),
+              ),
               PopupMenuButton<String>(
                 tooltip: 'Update payment',
                 icon: const Icon(Icons.payments_outlined),
