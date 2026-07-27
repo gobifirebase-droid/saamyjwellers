@@ -89,5 +89,7 @@ flutter:
     - assets/images/bis_916_hallmark.png
     - assets/images/bis_916_gold.png
     - assets/images/founder_portrait.png
+    - assets/images/founder_portrait_enhanced.png
+    - assets/images/founder_vanakkam.png
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package

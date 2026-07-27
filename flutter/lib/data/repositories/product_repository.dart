@@ -66,6 +66,25 @@ class ProductCatalog {
   /// Preview / crop frame: portrait for necklaces, chains, haram & bridal sets.
   static double imageBoxAspectRatio(String? category) =>
       isFullLengthCategory(category) ? 3 / 4 : 16 / 10;
+
+  /// Category chips for a banner: `All` plus only categories that have at least
+  /// one product tagged with [bannerType] (optionally narrowed by audience).
+  static List<String> categoriesForBanner({
+    required Iterable<ProductModel> products,
+    required String bannerType,
+    bool Function(ProductModel product)? includeProduct,
+  }) {
+    final available = <String>['All'];
+    for (final cat in adminCategories) {
+      final has = products.any((p) {
+        if (!ProductBannerType.matches(p.bannerType, bannerType)) return false;
+        if (includeProduct != null && !includeProduct(p)) return false;
+        return categoriesMatch(p.category, cat);
+      });
+      if (has) available.add(cat);
+    }
+    return available;
+  }
 }
 
 /// Firestore access for the `products` collection: live catalog reads,

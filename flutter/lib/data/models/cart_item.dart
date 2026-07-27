@@ -14,6 +14,14 @@ class CartItem {
   double get lineTotal => linePaidTotal;
 
   Map<String, dynamic> toMap() {
+    final wastagePercent = product.wastagePercent;
+    final making = product.makingCharges;
+    final weight = product.weightGrams;
+    final totalWeight = weight * (1 + wastagePercent / 100);
+    // Back-calc rate used for this priced line so print can show clear math.
+    final ratePerGram = totalWeight > 0
+        ? (((product.price - making) / totalWeight).clamp(0.0, double.infinity)).toDouble()
+        : 0.0;
     return {
       'productId': product.id,
       'productCode': product.displayProductId,
@@ -22,7 +30,10 @@ class CartItem {
       'metal': product.metal,
       'purity': product.purity,
       'carat': product.carat.isEmpty ? '22' : product.carat,
-      'weightGrams': product.weightGrams,
+      'weightGrams': weight,
+      'wastagePercent': wastagePercent,
+      'makingCharges': making,
+      'ratePerGram': ratePerGram,
       'actualPrice': product.price,
       'paidPrice': product.finalPrice,
       'discountPercent': product.discountPercent,
@@ -45,6 +56,9 @@ class OrderItem {
   final String purity;
   final String carat;
   final double weightGrams;
+  final double wastagePercent;
+  final double makingCharges;
+  final double ratePerGram;
   final double actualPrice;
   final double paidPrice;
   final double discountPercent;
@@ -63,6 +77,9 @@ class OrderItem {
     required this.purity,
     this.carat = '22',
     required this.weightGrams,
+    this.wastagePercent = 0,
+    this.makingCharges = 0,
+    this.ratePerGram = 0,
     required this.actualPrice,
     required this.paidPrice,
     required this.discountPercent,
@@ -72,6 +89,25 @@ class OrderItem {
     this.imageEmoji = '💎',
     this.imageUrl = '',
   });
+
+  double get wastageWeightGrams => weightGrams * (wastagePercent / 100);
+  double get totalWeightGrams => weightGrams + wastageWeightGrams;
+
+  /// Rate used for print math (stored, or derived from price for older orders).
+  double get effectiveRatePerGram {
+    if (ratePerGram > 0) return ratePerGram;
+    if (totalWeightGrams <= 0) return 0;
+    final derived = (actualPrice - makingCharges) / totalWeightGrams;
+    return derived < 0 ? 0 : derived;
+  }
+
+  double get goldPrice => totalWeightGrams * effectiveRatePerGram;
+
+  String get rateLabel {
+    final c = carat.trim().isEmpty ? '22' : carat;
+    if (metal.toLowerCase() == 'silver') return 'Silver rate';
+    return 'Gold ${c.contains('24') ? '24ct' : c.contains('18') ? '18ct' : '22ct'} rate';
+  }
 
   factory OrderItem.fromMap(Map<String, dynamic> map) {
     final qty = (map['quantity'] as num?)?.toInt() ?? 1;
@@ -88,6 +124,9 @@ class OrderItem {
       purity: map['purity'] as String? ?? '',
       carat: ProductModel.normalizeCarat(map['carat'] as String?),
       weightGrams: (map['weightGrams'] as num?)?.toDouble() ?? 0,
+      wastagePercent: (map['wastagePercent'] as num?)?.toDouble() ?? 0,
+      makingCharges: (map['makingCharges'] as num?)?.toDouble() ?? 0,
+      ratePerGram: (map['ratePerGram'] as num?)?.toDouble() ?? 0,
       actualPrice: actual,
       paidPrice: paid,
       discountPercent: (map['discountPercent'] as num?)?.toDouble() ?? 0,

@@ -378,13 +378,14 @@ class OrderReceiptPdf {
           pw.SizedBox(height: 10),
           _fullWidthInfo('Delivery address', order.deliveryAddress.isEmpty ? '-' : order.deliveryAddress),
           pw.SizedBox(height: 12),
-          _orderItemsTable(order.items, currency),
+          _orderItemsCalcBlocks(order.items, currency),
           pw.SizedBox(height: 12),
           _summaryBoxSimple([
-            ('Total weight', '${order.totalWeightGrams.toStringAsFixed(2)} g'),
-            ('Actual amount', currency.format(order.actualAmount)),
+            ('Order total', currency.format(order.actualAmount)),
+            if (order.actualAmount - order.paidAmount > 0.009)
+              ('Discount', currency.format(order.actualAmount - order.paidAmount)),
             (
-              order.paymentStatus == 'paid' ? 'Amount paid' : 'Amount due',
+              order.paymentStatus == 'paid' ? 'Advance / amount paid' : 'Balance due',
               currency.format(order.paidAmount),
             ),
           ]),
@@ -432,10 +433,10 @@ class StoreOrderReceiptPdf {
             _fullWidthInfo('Notes', order.notes.trim()),
           ],
           pw.SizedBox(height: 12),
-          _storeOrderItemsTable(order.items, currency),
+          _storeOrderItemsCalcBlocks(order.items, currency),
           pw.SizedBox(height: 12),
           _summaryBoxSimple([
-            ('Total amount', currency.format(order.totalAmount)),
+            ('Order total', currency.format(order.totalAmount)),
             ('Advance received', currency.format(order.advanceReceived)),
             if (order.status == StoreOrderStatus.delivered) ...[
               ('Actual paid at close', currency.format(order.actualPaid)),
@@ -611,44 +612,152 @@ pw.Widget _summaryBoxSimple(List<(String, String)> rows) {
   );
 }
 
-pw.Widget _orderItemsTable(List<OrderItem> items, NumberFormat currency) {
-  return pw.TableHelper.fromTextArray(
-    border: pw.TableBorder.all(color: _ReportTheme.line, width: 0.5),
-    headerDecoration: pw.BoxDecoration(color: _ReportTheme.soft),
-    headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: _ReportTheme.dark),
-    cellStyle: const pw.TextStyle(fontSize: 8.5),
-    cellPadding: const pw.EdgeInsets.all(6),
-    headers: const ['Code', 'Description', 'Weight', 'Qty', 'Paid'],
-    data: [
-      for (final item in items)
-        [
-          item.productCode.isEmpty ? item.productId : item.productCode,
-          item.description,
-          '${item.weightGrams.toStringAsFixed(2)} g',
-          '${item.quantity}',
-          currency.format(item.linePaidAmount),
-        ],
+pw.Widget _orderItemsCalcBlocks(List<OrderItem> items, NumberFormat currency) {
+  return pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+    children: [
+      for (var i = 0; i < items.length; i++) ...[
+        if (i > 0) pw.SizedBox(height: 10),
+        _itemCalcBox(
+          title: items[i].productCode.isNotEmpty
+              ? '${items[i].productCode} — ${items[i].description}'
+              : items[i].description,
+          subtitle: [
+            if (items[i].metal.isNotEmpty) items[i].metal,
+            if (items[i].purity.isNotEmpty) items[i].purity,
+            if (items[i].quantity > 1) 'Qty ${items[i].quantity}',
+          ].where((e) => e.trim().isNotEmpty).join(' · '),
+          rows: _onlineItemCalcRows(items[i], currency),
+        ),
+      ],
     ],
   );
 }
 
-pw.Widget _storeOrderItemsTable(List<StoreOrderItem> items, NumberFormat currency) {
-  return pw.TableHelper.fromTextArray(
-    border: pw.TableBorder.all(color: _ReportTheme.line, width: 0.5),
-    headerDecoration: pw.BoxDecoration(color: _ReportTheme.soft),
-    headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: _ReportTheme.dark),
-    cellStyle: const pw.TextStyle(fontSize: 8.5),
-    cellPadding: const pw.EdgeInsets.all(6),
-    headers: const ['Item', 'Metal/Purity', 'Weight', 'Rate', 'Total'],
-    data: [
-      for (final item in items)
-        [
-          item.itemName,
-          item.isGold ? '${item.metal} ${item.purityLabel}' : item.metal,
-          '${item.weightGrams.toStringAsFixed(2)} g',
-          currency.format(item.ratePerGram),
-          currency.format(item.lineTotal),
-        ],
+List<(String, String)> _onlineItemCalcRows(OrderItem item, NumberFormat currency) {
+  final qty = item.quantity < 1 ? 1 : item.quantity;
+  final actualW = item.weightGrams;
+  final wasteW = item.wastageWeightGrams;
+  final totalW = item.totalWeightGrams;
+  final rate = item.effectiveRatePerGram;
+  final gold = item.goldPrice;
+  final making = item.makingCharges;
+  final unitTotal = gold + making;
+  final lineTotal = item.lineActualAmount > 0 ? item.lineActualAmount : unitTotal * qty;
+
+  return [
+    ('Actual weight', '${actualW.toStringAsFixed(3)} g'),
+    (
+      'Wastage weight (${item.wastagePercent.toStringAsFixed(2)}% of actual)',
+      '${wasteW.toStringAsFixed(3)} g',
+    ),
+    ('Total weight (actual + wastage)', '${totalW.toStringAsFixed(3)} g'),
+    (item.rateLabel, '${currency.format(rate)} / g'),
+    ('Gold price (total weight × rate)', currency.format(gold)),
+    ('Making charge', currency.format(making)),
+    ('Item price (gold + making)', currency.format(unitTotal)),
+    if (qty > 1) ('Quantity', '$qty'),
+    if (qty > 1) ('Line total', currency.format(lineTotal)),
+    if (item.discountPercent > 0) ...[
+      ('Discount ${item.discountPercent.toStringAsFixed(1)}%', currency.format(item.lineActualAmount - item.linePaidAmount)),
+      ('Net line total', currency.format(item.linePaidAmount)),
     ],
+  ];
+}
+
+pw.Widget _storeOrderItemsCalcBlocks(List<StoreOrderItem> items, NumberFormat currency) {
+  return pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+    children: [
+      for (var i = 0; i < items.length; i++) ...[
+        if (i > 0) pw.SizedBox(height: 10),
+        _itemCalcBox(
+          title: items[i].itemName,
+          subtitle: items[i].isGold
+              ? '${items[i].metal} ${items[i].purityLabel}'
+              : items[i].metal,
+          rows: _storeItemCalcRows(items[i], currency),
+        ),
+      ],
+    ],
+  );
+}
+
+List<(String, String)> _storeItemCalcRows(StoreOrderItem item, NumberFormat currency) {
+  return [
+    ('Actual weight', '${item.weightGrams.toStringAsFixed(3)} g'),
+    (
+      'Wastage weight (${item.wastagePercent.toStringAsFixed(2)}% of actual)',
+      '${item.wastageWeightGrams.toStringAsFixed(3)} g',
+    ),
+    ('Total weight (actual + wastage)', '${item.billedWeightGrams.toStringAsFixed(3)} g'),
+    (item.rateLabel, '${currency.format(item.ratePerGram)} / g'),
+    ('Gold price (total weight × rate)', currency.format(item.goldPrice)),
+    ('Making charge', currency.format(item.makingCharge)),
+    ('Total price (gold + making)', currency.format(item.lineTotal)),
+  ];
+}
+
+pw.Widget _itemCalcBox({
+  required String title,
+  required String subtitle,
+  required List<(String, String)> rows,
+}) {
+  return pw.Container(
+    width: double.infinity,
+    padding: const pw.EdgeInsets.all(10),
+    decoration: pw.BoxDecoration(
+      border: pw.Border.all(color: _ReportTheme.line, width: 0.8),
+      color: PdfColors.white,
+    ),
+    child: pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        pw.Text(
+          title,
+          style: pw.TextStyle(
+            fontWeight: pw.FontWeight.bold,
+            fontSize: 10,
+            color: _ReportTheme.dark,
+          ),
+        ),
+        if (subtitle.trim().isNotEmpty) ...[
+          pw.SizedBox(height: 2),
+          pw.Text(
+            subtitle,
+            style: pw.TextStyle(fontSize: 8, color: _ReportTheme.mid),
+          ),
+        ],
+        pw.SizedBox(height: 8),
+        for (final row in rows)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(bottom: 4),
+            child: pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Expanded(
+                  flex: 3,
+                  child: pw.Text(
+                    row.$1,
+                    style: pw.TextStyle(fontSize: 8.5, color: _ReportTheme.mid),
+                  ),
+                ),
+                pw.Expanded(
+                  flex: 2,
+                  child: pw.Text(
+                    row.$2,
+                    textAlign: pw.TextAlign.right,
+                    style: pw.TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: pw.FontWeight.bold,
+                      color: _ReportTheme.dark,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    ),
   );
 }

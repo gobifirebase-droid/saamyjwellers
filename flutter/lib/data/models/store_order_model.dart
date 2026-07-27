@@ -72,8 +72,22 @@ class StoreOrderItem {
   double get metalValue => ratePerGram * weightGrams;
   double get wastageValue => metalValue * (wastagePercent / 100);
 
-  /// (rate × weight) + wastage% of (rate × weight) + making charge.
+  /// Wastage as extra weight: actual × wastage%.
+  double get wastageWeightGrams => weightGrams * (wastagePercent / 100);
+
+  /// Actual + wastage weight (used for gold price = totalWeight × rate).
+  double get billedWeightGrams => weightGrams + wastageWeightGrams;
+
+  double get goldPrice => billedWeightGrams * ratePerGram;
+
+  /// (rate × weight) + wastage% of (rate × weight) + making charge
+  /// (= totalWeight × rate + making).
   double get lineTotal => metalValue + wastageValue + makingCharge;
+
+  String get rateLabel {
+    if (!isGold) return 'Silver rate';
+    return 'Gold ${purity == '24' ? '24ct' : '22ct'} rate';
+  }
 
   StoreOrderItem copyWith({
     String? itemName,

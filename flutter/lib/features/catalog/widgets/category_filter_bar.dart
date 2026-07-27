@@ -172,7 +172,17 @@ class CategoryFilterBarDelegate extends SliverPersistentHeaderDelegate {
         selectedCategory != oldDelegate.selectedCategory ||
         hasExtraFilters != oldDelegate.hasExtraFilters ||
         hasActiveSort != oldDelegate.hasActiveSort ||
-        weightSort != oldDelegate.weightSort;
+        weightSort != oldDelegate.weightSort ||
+        !_listEquals(categories, oldDelegate.categories);
+  }
+
+  static bool _listEquals(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 }
 

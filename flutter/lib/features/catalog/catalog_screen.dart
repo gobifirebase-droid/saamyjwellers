@@ -147,6 +147,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   Future<void> _logout() async {
     await context.read<AuthController>().logout();
     if (!mounted) return;
+    context.read<CartController>().clear();
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Signed out')),
     );
@@ -253,6 +254,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   List<ProductModel> _applyFilters(
     List<ProductModel> products, {
     required ShopSettings shop,
+    String? categoryOverride,
   }) {
     final bannerFilter = _bannerTypeFilter;
     final sheetBanner = _catalogBannerFilter;
@@ -260,13 +262,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final weightPreset = _weightPreset;
     final buyMode = _buyModeFilter;
     final idCode = SoftDelete.productCodeFromDigits(_productIdDigits);
+    final category = categoryOverride ?? _category;
     return products.where((p) {
       // Home catalog: all products. Banner tap: only matching banner type,
       // then category / weight / For / sort still apply inside that collection.
       final bannerOk = bannerFilter == null ||
           ProductBannerType.matches(p.bannerType, bannerFilter);
-      final catOk = _category == 'All' ||
-          ProductCatalog.categoriesMatch(p.category, _category);
+      final catOk = category == 'All' ||
+          ProductCatalog.categoriesMatch(p.category, category);
       final weightOk = WeightPresets.matches(p.weightGrams, weightPreset);
       final sheetBannerOk = sheetBanner == null ||
           ProductBannerType.normalize(p.bannerType) ==
@@ -281,6 +284,28 @@ class _CatalogScreenState extends State<CatalogScreen> {
       }
       return catOk && weightOk && sheetBannerOk && audienceOk && idOk;
     }).toList();
+  }
+
+  /// Category chips: full catalog at home; only categories present on the
+  /// selected banner's products when browsing a banner.
+  List<String> _categoryChoicesFor(List<ProductModel> all) {
+    final banner = _bannerTypeFilter;
+    if (banner == null || ProductBannerType.isNormal(banner)) {
+      return ProductCatalog.categories;
+    }
+    return ProductCatalog.categoriesForBanner(
+      products: all,
+      bannerType: banner,
+      includeProduct: (p) => matchesAudienceFilter(p, _audienceFilter),
+    );
+  }
+
+  String _effectiveCategory(List<String> choices) {
+    if (_category == 'All') return 'All';
+    final ok = choices.any(
+      (c) => c != 'All' && ProductCatalog.categoriesMatch(_category, c),
+    );
+    return ok ? _category : 'All';
   }
 
   /// Order products for display: Buy first, then Enquire.
@@ -594,8 +619,24 @@ class _CatalogScreenState extends State<CatalogScreen> {
                             }
 
                             final all = snap.data ?? [];
+                            final categoryChoices = _categoryChoicesFor(all);
+                            final effectiveCategory =
+                                _effectiveCategory(categoryChoices);
+                            if (effectiveCategory != _category) {
+                              // Drop stale category when leaving/changing banner.
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (!mounted) return;
+                                if (_category != effectiveCategory) {
+                                  setState(() => _category = effectiveCategory);
+                                }
+                              });
+                            }
                             final filtered = _orderForDisplay(
-                              _applyFilters(all, shop: shop),
+                              _applyFilters(
+                                all,
+                                shop: shop,
+                                categoryOverride: effectiveCategory,
+                              ),
                               shop: shop,
                             );
                             _filteredLen = filtered.length;
@@ -637,9 +678,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                     SliverPersistentHeader(
                                       pinned: true,
                                       delegate: CategoryFilterBarDelegate(
-                                        categories: ProductCatalog.categories,
+                                        categories: categoryChoices,
                                         filteredCount: filtered.length,
-                                        selectedCategory: _category,
+                                        selectedCategory: effectiveCategory,
                                         hasExtraFilters: _hasExtraFilters,
                                         hasActiveSort: _hasActiveSort,
                                         weightSort: _weightSort,

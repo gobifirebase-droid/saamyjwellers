@@ -4,6 +4,7 @@ import 'package:sammy_jewellers/core/theme/app_theme.dart';
 import 'package:sammy_jewellers/core/widgets/sammy_logo.dart';
 import 'package:sammy_jewellers/data/models/shop_settings.dart';
 import 'package:sammy_jewellers/data/repositories/shop_settings_repository.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 Future<void> showBrandedInfoDialog({
   required BuildContext context,
@@ -16,7 +17,7 @@ Future<void> showBrandedInfoDialog({
     builder: (ctx) {
       return Dialog(
         backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: Container(
@@ -60,17 +61,17 @@ Future<void> showBrandedInfoDialog({
                   ConstrainedBox(
                     constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.82),
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+                      padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Image.asset(
                             BrandLogoMark.assetPath,
-                            height: 96,
+                            height: 88,
                             fit: BoxFit.contain,
                             filterQuality: FilterQuality.high,
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 6),
                           Text(
                             'SINCE 1956',
                             textAlign: TextAlign.center,
@@ -81,7 +82,7 @@ Future<void> showBrandedInfoDialog({
                               letterSpacing: 3,
                             ),
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 14),
                           Container(
                             width: 36,
                             height: 3,
@@ -90,7 +91,7 @@ Future<void> showBrandedInfoDialog({
                               gradient: const LinearGradient(colors: [AppColors.deepGold, AppColors.lightGold]),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 12),
                           Text(
                             title,
                             textAlign: TextAlign.center,
@@ -103,7 +104,7 @@ Future<void> showBrandedInfoDialog({
                           ),
                           const SizedBox(height: 16),
                           body,
-                          const SizedBox(height: 22),
+                          const SizedBox(height: 20),
                           SizedBox(
                             width: double.infinity,
                             child: DecoratedBox(
@@ -143,23 +144,67 @@ Future<void> showBrandedInfoDialog({
 class ContactInfoBody extends StatelessWidget {
   const ContactInfoBody({super.key});
 
+  static const _address = '202 Alagar kovil road,\nMelur, Madurai 625106';
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<ShopSettings>(
       stream: ShopSettingsRepository().watch(),
       builder: (context, snap) {
         final settings = snap.data ?? ShopSettings.defaults();
+        final phone = settings.storeContactPhone.trim();
+        final email = settings.storeContactEmail.trim();
+
         return Column(
           children: [
+            Text(
+              'We’d love to hear from you. Visit our Melur store or reach us anytime.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.lato(
+                height: 1.45,
+                fontSize: 13.5,
+                color: AppColors.charcoal.withValues(alpha: 0.75),
+              ),
+            ),
+            const SizedBox(height: 14),
             _InfoTile(
               icon: Icons.location_on_outlined,
               title: 'Visit us',
-              detail: '202 Alagar kovil road,\nMelur, Madurai 625106',
+              detail: _address,
+              onTap: () => _openUri(
+                context,
+                Uri.parse(
+                  'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(_address.replaceAll('\n', ' '))}',
+                ),
+              ),
             ),
-            const SizedBox(height: 12),
-            _InfoTile(icon: Icons.phone_outlined, title: 'Call us', detail: settings.storeContactPhone),
-            const SizedBox(height: 12),
-            _InfoTile(icon: Icons.email_outlined, title: 'Email us', detail: settings.storeContactEmail),
+            const SizedBox(height: 10),
+            _InfoTile(
+              icon: Icons.phone_outlined,
+              title: 'Call us',
+              detail: phone,
+              onTap: phone.isEmpty
+                  ? null
+                  : () => _openUri(context, Uri(scheme: 'tel', path: phone.replaceAll(RegExp(r'[^\d+]'), ''))),
+            ),
+            const SizedBox(height: 10),
+            _InfoTile(
+              icon: Icons.email_outlined,
+              title: 'Email us',
+              detail: email,
+              onTap: email.isEmpty ? null : () => _openUri(context, Uri(scheme: 'mailto', path: email)),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: const [
+                _TrustChip(label: '916 Hallmark'),
+                _TrustChip(label: 'Melur · Madurai'),
+                _TrustChip(label: 'Since 1956'),
+              ],
+            ),
           ],
         );
       },
@@ -172,92 +217,225 @@ class AboutInfoBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final portraitSize = width < 360 ? 112.0 : 132.0;
+
     return Column(
       children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.72),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.gold.withValues(alpha: 0.28)),
-          ),
+        _SurfaceCard(
           child: Text(
-            'Saamy Jewellers is a trusted 916 hallmark jewellery store in Melur, Madurai. We craft and curate gold and silver jewellery with honesty, quality, and care — since 1956.',
+            'Saamy Jewellers is a trusted 916 hallmark jewellery store in Melur, Madurai. '
+            'We craft and curate gold and silver jewellery with honesty, quality, and care — since 1956.',
             textAlign: TextAlign.center,
-            style: GoogleFonts.lato(height: 1.5, fontSize: 14.5, color: AppColors.charcoal.withValues(alpha: 0.85)),
+            style: GoogleFonts.lato(
+              height: 1.55,
+              fontSize: 14.5,
+              color: AppColors.charcoal.withValues(alpha: 0.88),
+            ),
           ),
         ),
-        const SizedBox(height: 12),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.72),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.gold.withValues(alpha: 0.28)),
-          ),
+        const SizedBox(height: 14),
+        _SurfaceCard(
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Text(
                 'Our Founder',
                 textAlign: TextAlign.center,
-                style: GoogleFonts.cinzel(fontWeight: FontWeight.w700, fontSize: 14, color: AppColors.deepGold, letterSpacing: 0.8),
+                style: GoogleFonts.cinzel(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                  color: AppColors.deepGold,
+                  letterSpacing: 1.2,
+                ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 14),
+              Container(
+                width: portraitSize,
+                height: portraitSize,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.gold.withValues(alpha: 0.85), width: 2),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.deepGold.withValues(alpha: 0.22),
+                      blurRadius: 14,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.asset(
+                    CatalogHeaderBar.founderAsset,
+                    fit: BoxFit.cover,
+                    alignment: const Alignment(0, -0.45),
+                    filterQuality: FilterQuality.high,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, error, stack) => ColoredBox(
+                      color: AppColors.softGoldBg,
+                      child: Icon(Icons.person, size: portraitSize * 0.4, color: AppColors.deepGold),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
               Text(
                 'Arunachalam G',
                 textAlign: TextAlign.center,
-                style: GoogleFonts.cinzel(fontWeight: FontWeight.w700, fontSize: 16, color: AppColors.charcoal),
+                style: GoogleFonts.cinzel(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 18,
+                  color: AppColors.charcoal,
+                  letterSpacing: 0.4,
+                ),
               ),
               const SizedBox(height: 4),
               Text(
                 'Son of Guru Saamy',
                 textAlign: TextAlign.center,
-                style: GoogleFonts.lato(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.deepGold.withValues(alpha: 0.9)),
+                style: GoogleFonts.lato(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.deepGold.withValues(alpha: 0.95),
+                ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
+              Container(
+                width: 28,
+                height: 2,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(2),
+                  color: AppColors.gold.withValues(alpha: 0.55),
+                ),
+              ),
+              const SizedBox(height: 12),
               Text(
-                'Guru Saamy founded Saamy Jewellers and built its foundation of trust. Today, his son Arunachalam G continues as the current founder, guiding the store forward and growing the business with the same dedication.',
+                'Guru Saamy founded Saamy Jewellers and built its foundation of trust. '
+                'Today, his son Arunachalam G continues as the current founder, guiding the store '
+                'forward and growing the business with the same dedication.',
                 textAlign: TextAlign.center,
-                style: GoogleFonts.lato(height: 1.5, fontSize: 14, color: AppColors.charcoal.withValues(alpha: 0.85)),
+                style: GoogleFonts.lato(
+                  height: 1.55,
+                  fontSize: 14,
+                  color: AppColors.charcoal.withValues(alpha: 0.85),
+                ),
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
+          children: const [
+            _TrustChip(label: '916 Hallmark'),
+            _TrustChip(label: 'Gold & Silver'),
+            _TrustChip(label: 'Since 1956'),
+          ],
         ),
       ],
     );
   }
 }
 
-class _InfoTile extends StatelessWidget {
-  const _InfoTile({required this.icon, required this.title, required this.detail});
+class _SurfaceCard extends StatelessWidget {
+  const _SurfaceCard({required this.child});
 
-  final IconData icon;
-  final String title;
-  final String detail;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.gold.withValues(alpha: 0.3)),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.deepGold.withValues(alpha: 0.06),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+class _TrustChip extends StatelessWidget {
+  const _TrustChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        color: AppColors.deepGold.withValues(alpha: 0.08),
+        border: Border.all(color: AppColors.gold.withValues(alpha: 0.35)),
+      ),
+      child: Text(
+        label,
+        style: GoogleFonts.cinzel(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: AppColors.deepGold,
+          letterSpacing: 0.4,
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoTile extends StatelessWidget {
+  const _InfoTile({
+    required this.icon,
+    required this.title,
+    required this.detail,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String detail;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tile = Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.72),
+        color: Colors.white.withValues(alpha: 0.78),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.gold.withValues(alpha: 0.28)),
+        border: Border.all(color: AppColors.gold.withValues(alpha: 0.3)),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.deepGold.withValues(alpha: 0.05),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 40,
-            height: 40,
+            width: 42,
+            height: 42,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               gradient: LinearGradient(
-                colors: [AppColors.deepGold.withValues(alpha: 0.15), AppColors.lightGold.withValues(alpha: 0.35)],
+                colors: [
+                  AppColors.deepGold.withValues(alpha: 0.14),
+                  AppColors.lightGold.withValues(alpha: 0.4),
+                ],
               ),
             ),
             child: Icon(icon, color: AppColors.deepGold, size: 22),
@@ -269,18 +447,64 @@ class _InfoTile extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: GoogleFonts.cinzel(fontWeight: FontWeight.w700, fontSize: 13, color: AppColors.deepGold, letterSpacing: 0.6),
+                  style: GoogleFonts.cinzel(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: AppColors.deepGold,
+                    letterSpacing: 0.6,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   detail,
-                  style: GoogleFonts.lato(fontSize: 14, height: 1.4, fontWeight: FontWeight.w600, color: AppColors.charcoal),
+                  style: GoogleFonts.lato(
+                    fontSize: 14,
+                    height: 1.4,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.charcoal,
+                  ),
                 ),
               ],
             ),
           ),
+          if (onTap != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 4, top: 8),
+              child: Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.deepGold.withValues(alpha: 0.55),
+                size: 22,
+              ),
+            ),
         ],
       ),
     );
+
+    if (onTap == null) return tile;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: tile,
+      ),
+    );
+  }
+}
+
+Future<void> _openUri(BuildContext context, Uri uri) async {
+  try {
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open link')),
+      );
+    }
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open link')),
+      );
+    }
   }
 }

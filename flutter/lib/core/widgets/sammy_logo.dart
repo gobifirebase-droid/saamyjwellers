@@ -82,7 +82,8 @@ class SammyLogoBar extends StatelessWidget {
   }
 }
 
-/// Single gold header bar: centered brand + Sign in / Contact / About / Cart.
+/// Gold header: logo | SAAMY wordmark | founder photo,
+/// then welcome (if signed in), then menu row (cart when items exist).
 class CatalogHeaderBar extends StatelessWidget {
   const CatalogHeaderBar({
     super.key,
@@ -111,21 +112,24 @@ class CatalogHeaderBar extends StatelessWidget {
   final VoidCallback onLogout;
   final VoidCallback onHome;
 
+  static const founderAsset = 'assets/images/founder_portrait_enhanced.png';
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final narrow = width < 420;
     final veryNarrow = width < 360;
     final showWelcome = isSignedIn && (userName?.trim().isNotEmpty ?? false);
-    final barHeight = (narrow ? 138.0 : 132.0) + (isAdmin ? 26.0 : 0.0);
-    final logoHeight = veryNarrow ? 72.0 : (narrow ? 88.0 : 108.0);
-    final logoWidth = veryNarrow ? 64.0 : (narrow ? 78.0 : 96.0);
-    final sidePad = veryNarrow ? 78.0 : (logoWidth + 12).clamp(86.0, 120.0);
+    final showCart = cartCount > 0;
+    // Same overall header box height as before.
+    final barHeight = narrow ? 138.0 : 132.0;
+    // Matching square size for left logo and right founder photo.
+    final side = veryNarrow ? 56.0 : (narrow ? 64.0 : 72.0);
 
     return Container(
       width: double.infinity,
       height: barHeight,
-      padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
         gradient: const LinearGradient(
@@ -142,115 +146,123 @@ class CatalogHeaderBar extends StatelessWidget {
           ),
         ],
       ),
-      child: Stack(
-        alignment: Alignment.center,
+      child: Column(
         children: [
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: sidePad),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  LogoStyleWordmark(compact: veryNarrow),
-                  if (showWelcome) ...[
-                    SizedBox(height: veryNarrow ? 6 : 10),
-                    Text(
-                      'Welcome ${_shortName(userName!)}, happy shopping!',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.95),
-                        fontSize: veryNarrow ? 12 : (narrow ? 13 : 14),
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.3,
-                        height: 1.0,
-                      ),
-                    ),
-                  ],
-                  if (isAdmin) ...[
-                    const SizedBox(height: 2),
-                    IconButton(
-                      tooltip: 'Admin mode',
-                      onPressed: onAdmin,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                      icon: const Icon(
-                        Icons.admin_panel_settings_outlined,
-                        color: Colors.white,
-                        size: 22,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Semantics(
-              button: true,
-              label: 'Home',
-              child: Tooltip(
-                message: 'Home',
-                child: InkWell(
-                  onTap: onHome,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Padding(
-                    padding: const EdgeInsets.all(2),
-                    child: SizedBox(
-                      width: logoWidth,
-                      height: logoHeight,
-                      child: Image.asset(
-                        BrandLogoMark.assetPath,
-                        fit: BoxFit.contain,
-                        filterQuality: FilterQuality.high,
-                        gaplessPlayback: true,
-                        errorBuilder: (_, error, stack) =>
-                            const Icon(Icons.home_outlined, color: Colors.white, size: 28),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Semantics(
+                  button: true,
+                  label: 'Home',
+                  child: Tooltip(
+                    message: 'Home',
+                    child: InkWell(
+                      onTap: onHome,
+                      borderRadius: BorderRadius.circular(12),
+                      child: SizedBox(
+                        width: side,
+                        height: side,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.asset(
+                            BrandLogoMark.assetPath,
+                            fit: BoxFit.contain,
+                            filterQuality: FilterQuality.high,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, error, stack) =>
+                                const Icon(Icons.home_outlined, color: Colors.white, size: 28),
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: LogoStyleWordmark(compact: true),
+                      ),
+                    ),
+                  ),
+                ),
+                _FounderHeaderPhoto(size: side),
+              ],
             ),
           ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: veryNarrow ? _CompactHeaderMenu(
+          if (showWelcome)
+            Padding(
+              padding: const EdgeInsets.only(top: 1, bottom: 1),
+              child: SizedBox(
+                width: double.infinity,
+                child: Text(
+                  'Welcome ${_shortName(userName!)}, happy shopping!',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.95),
+                    fontSize: veryNarrow ? 11 : 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.2,
+                    height: 1.0,
+                  ),
+                ),
+              ),
+            ),
+          SizedBox(
+            height: veryNarrow ? 26 : 28,
+            child: Row(
+              children: [
+                const Spacer(),
+                if (isAdmin)
+                  IconButton(
+                    tooltip: 'Admin mode',
+                    onPressed: onAdmin,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 26),
+                    icon: const Icon(
+                      Icons.admin_panel_settings_outlined,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                if (veryNarrow)
+                  _CompactHeaderMenu(
                     isSignedIn: isSignedIn,
                     cartCount: cartCount,
+                    showCart: showCart,
                     onSignIn: onSignIn,
                     onLogout: onLogout,
                     onContact: onContact,
                     onAbout: onAbout,
                     onCart: onCart,
                   )
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      _HeaderLink(
-                        label: isSignedIn ? 'Sign out' : 'Sign in',
-                        onTap: isSignedIn ? onLogout : onSignIn,
-                      ),
-                      _HeaderLink(label: 'Contact us', onTap: onContact),
-                      _HeaderLink(label: 'About us', onTap: onAbout),
-                      IconButton(
-                        tooltip: 'Cart',
-                        onPressed: onCart,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 36, minHeight: 26),
-                        icon: Badge(
-                          isLabelVisible: cartCount > 0,
-                          label: Text('$cartCount'),
-                          child: const Icon(Icons.shopping_cart_outlined, color: Colors.white, size: 22),
-                        ),
-                      ),
-                    ],
+                else ...[
+                  _HeaderLink(
+                    label: isSignedIn ? 'Sign out' : 'Sign in',
+                    onTap: isSignedIn ? onLogout : onSignIn,
                   ),
+                  _HeaderLink(label: 'Contact us', onTap: onContact),
+                  _HeaderLink(label: 'About us', onTap: onAbout),
+                  if (showCart)
+                    IconButton(
+                      tooltip: 'Cart',
+                      onPressed: onCart,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 34, minHeight: 26),
+                      icon: Badge(
+                        isLabelVisible: true,
+                        label: Text('$cartCount'),
+                        child: const Icon(Icons.shopping_cart_outlined, color: Colors.white, size: 20),
+                      ),
+                    ),
+                ],
+              ],
+            ),
           ),
         ],
       ),
@@ -265,10 +277,53 @@ class CatalogHeaderBar extends StatelessWidget {
   }
 }
 
+class _FounderHeaderPhoto extends StatelessWidget {
+  const _FounderHeaderPhoto({required this.size});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.lightGold.withValues(alpha: 0.9), width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.2),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8.5),
+        child: Image.asset(
+          CatalogHeaderBar.founderAsset,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          // Bias toward top of photo so the full head stays in the square crop.
+          alignment: const Alignment(0, -0.45),
+          filterQuality: FilterQuality.high,
+          gaplessPlayback: true,
+          errorBuilder: (_, error, stack) => ColoredBox(
+            color: AppColors.deepGold,
+            child: Icon(Icons.person, color: Colors.white.withValues(alpha: 0.9), size: size * 0.5),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _CompactHeaderMenu extends StatelessWidget {
   const _CompactHeaderMenu({
     required this.isSignedIn,
     required this.cartCount,
+    required this.showCart,
     required this.onSignIn,
     required this.onLogout,
     required this.onContact,
@@ -278,6 +333,7 @@ class _CompactHeaderMenu extends StatelessWidget {
 
   final bool isSignedIn;
   final int cartCount;
+  final bool showCart;
   final VoidCallback onSignIn;
   final VoidCallback onLogout;
   final VoidCallback onContact;
@@ -312,17 +368,18 @@ class _CompactHeaderMenu extends StatelessWidget {
             child: Icon(Icons.more_vert, color: Colors.white, size: 22),
           ),
         ),
-        IconButton(
-          tooltip: 'Cart',
-          onPressed: onCart,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-          icon: Badge(
-            isLabelVisible: cartCount > 0,
-            label: Text('$cartCount'),
-            child: const Icon(Icons.shopping_cart_outlined, color: Colors.white, size: 22),
+        if (showCart)
+          IconButton(
+            tooltip: 'Cart',
+            onPressed: onCart,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            icon: Badge(
+              isLabelVisible: true,
+              label: Text('$cartCount'),
+              child: const Icon(Icons.shopping_cart_outlined, color: Colors.white, size: 22),
+            ),
           ),
-        ),
       ],
     );
   }
