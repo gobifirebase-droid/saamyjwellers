@@ -31,6 +31,8 @@ class _CartScreenState extends State<CartScreen> {
   late final EnquiryRepository _enquiryRepository;
   late final ShopSettingsRepository _shopSettingsRepository;
   late final Stream<ShopSettings> _shopSettingsStream;
+  /// Latest settings from the cart stream — thank-you must not block on a fresh get.
+  ShopSettings _cachedSettings = ShopSettings.defaults();
 
   @override
   void initState() {
@@ -43,11 +45,9 @@ class _CartScreenState extends State<CartScreen> {
 
   Future<void> _showInterestThanks({String customerName = ''}) async {
     if (!mounted) return;
-    final settings = await _shopSettingsRepository.get();
-    if (!mounted) return;
     await showEnquirySubmittedDialog(
       context: context,
-      settings: settings,
+      settings: _cachedSettings,
       customerName: customerName,
     );
   }
@@ -64,7 +64,22 @@ class _CartScreenState extends State<CartScreen> {
     );
     if (details == null || !mounted) return;
 
+    final items = List.of(cart.items);
     setState(() => _buying = true);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      useRootNavigator: true,
+      builder: (_) => const Center(
+        child: Card(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: CircularProgressIndicator(),
+          ),
+        ),
+      ),
+    );
+
     try {
       await _enquiryRepository.submitInterest(
         customerName: details.name,
@@ -72,22 +87,24 @@ class _CartScreenState extends State<CartScreen> {
         city: details.city,
         email: details.email,
         notes: details.notes,
-        items: cart.items,
+        items: items,
         userId: user?.id,
         username: user?.username,
       );
       cart.clear();
       if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop(); // loading
+      if (mounted) setState(() => _buying = false);
       await _showInterestThanks(customerName: details.name);
       if (!mounted) return;
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(); // leave cart
     } catch (e) {
       if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop(); // loading
+      setState(() => _buying = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
       );
-    } finally {
-      if (mounted) setState(() => _buying = false);
     }
   }
 
@@ -256,6 +273,7 @@ class _CartScreenState extends State<CartScreen> {
                 stream: _shopSettingsStream,
                 builder: (context, settingsSnap) {
                   final settings = settingsSnap.data ?? ShopSettings.defaults();
+                  _cachedSettings = settings;
                   final canBuy = settings.allowsOrderCheckout(
                     cart.items.map((i) => i.product),
                   );

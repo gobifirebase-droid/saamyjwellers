@@ -20,6 +20,7 @@ class _SplashScreenState extends State<SplashScreen> {
   String _message = 'Starting…';
   Timer? _crawlTimer;
   CatalogDataController? _catalog;
+  bool _finishing = false;
 
   @override
   void initState() {
@@ -69,12 +70,10 @@ class _SplashScreenState extends State<SplashScreen> {
 
     catalog.removeListener(_onCatalogProgress);
     _crawlTimer?.cancel();
+    _finishing = true;
 
-    setState(() {
-      _message = 'Opening shop…';
-      _displayProgress = 1;
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    // Always ease from wherever we are (e.g. 79%) up to 100% — never jump.
+    await _animateToComplete();
     if (!mounted) return;
 
     Navigator.of(context).pushReplacement(
@@ -82,27 +81,54 @@ class _SplashScreenState extends State<SplashScreen> {
     );
   }
 
+  Future<void> _animateToComplete() async {
+    setState(() => _message = 'Opening shop…');
+    // Step by ~2–3% so 79→100 is visible (~8–12 ticks).
+    while (mounted && _displayProgress < 0.999) {
+      final remaining = 1.0 - _displayProgress;
+      final step = remaining > 0.12
+          ? 0.03
+          : (remaining > 0.05 ? 0.02 : 0.01);
+      setState(() {
+        _displayProgress = (_displayProgress + step).clamp(0.0, 1.0);
+        _message = 'Opening shop…';
+      });
+      await Future<void>.delayed(
+        Duration(milliseconds: _displayProgress >= 0.96 ? 220 : 140),
+      );
+    }
+    if (mounted) {
+      setState(() => _displayProgress = 1.0);
+    }
+  }
+
   void _onCatalogProgress() {
-    if (!mounted) return;
+    if (!mounted || _finishing) return;
     final catalog = _catalog;
     if (catalog == null) return;
     setState(() {
       _message = catalog.statusMessage;
-      _displayProgress = _displayProgress > catalog.progress
-          ? _displayProgress
-          : catalog.progress;
+      // Cap live catalog progress so ready-state cannot jump 79%→100%.
+      // Finish animation owns 88%→100%.
+      final capped = catalog.progress.clamp(0.0, 0.88);
+      if (capped > _displayProgress) {
+        _displayProgress = capped;
+      }
     });
   }
 
   /// Soft crawl so the bar keeps moving while Firestore is slow.
   void _startCrawl(CatalogDataController catalog) {
     _crawlTimer?.cancel();
-    _crawlTimer = Timer.periodic(const Duration(milliseconds: 220), (_) {
-      if (!mounted || catalog.isCatalogReady) return;
+    _crawlTimer = Timer.periodic(const Duration(milliseconds: 160), (_) {
+      if (!mounted || catalog.isCatalogReady || _finishing) return;
       setState(() {
-        const ceiling = 0.88;
+        const ceiling = 0.86;
         if (_displayProgress < ceiling) {
-          _displayProgress = (_displayProgress + 0.008).clamp(0.0, ceiling);
+          final step = _displayProgress < 0.55
+              ? 0.012
+              : (_displayProgress < 0.72 ? 0.008 : 0.005);
+          _displayProgress = (_displayProgress + step).clamp(0.0, ceiling);
         }
         _message = catalog.statusMessage;
       });

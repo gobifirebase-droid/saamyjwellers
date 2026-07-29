@@ -1,3 +1,6 @@
+import 'package:sj_app/data/models/pending_email_draft.dart';
+import 'package:sj_app/data/models/soft_delete.dart';
+
 /// One manual sale entry for the currently open business day.
 class AccountingSale {
   const AccountingSale({
@@ -109,6 +112,10 @@ class AccountingDayHistory {
     required this.sales,
     required this.expenses,
     required this.closedAt,
+    this.deletedAt,
+    this.emailNotified = true,
+    this.emailError = '',
+    this.pendingEmail = const PendingEmailDraft(subject: '', content: '', recipients: []),
   });
 
   final String id;
@@ -123,6 +130,13 @@ class AccountingDayHistory {
   final List<AccountingSale> sales;
   final List<AccountingExpense> expenses;
   final DateTime closedAt;
+  final DateTime? deletedAt;
+  /// Legacy days without the field are treated as already notified.
+  final bool emailNotified;
+  final String emailError;
+  final PendingEmailDraft pendingEmail;
+
+  bool get isDeleted => SoftDelete.isDeleted(deletedAt);
 
   factory AccountingDayHistory.fromMap(String id, Map<String, dynamic> map) {
     final rawSales = map['sales'];
@@ -163,8 +177,23 @@ class AccountingDayHistory {
       sales: sales,
       expenses: expenses,
       closedAt: DateTime.tryParse(map['closedAt'] as String? ?? '') ?? DateTime.now(),
+      deletedAt: SoftDelete.parseDeletedAt(map['deletedAt']),
+      emailNotified: map['emailNotified'] as bool? ?? true,
+      emailError: map['emailError'] as String? ?? '',
+      pendingEmail: PendingEmailDraft.fromMap(
+        map['pendingEmail'] is Map
+            ? Map<String, dynamic>.from(map['pendingEmail'] as Map)
+            : null,
+      ),
     );
   }
+
+  AccountingOpenDay toOpenDay() => AccountingOpenDay(
+        businessDate: businessDate,
+        openingBalance: openingBalance,
+        sales: sales,
+        expenses: expenses,
+      );
 }
 
 class AccountingModels {

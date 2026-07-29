@@ -507,47 +507,42 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
         allowBuyWhenOffline: _allowBuyWhenOffline,
       );
 
-      // Text-only edit: leave the form immediately so a products-list rebuild
-      // cannot freeze the saving spinner on screen.
-      if (_isEdit && !imagesChanging && !seedFullFromCatalog) {
-        final messenger = ScaffoldMessenger.of(context);
-        Navigator.of(context).pop(true);
-        try {
-          await _productRepo.updateProduct(
-            product,
-            includeCatalogImage: false,
-            includeFullImage: false,
-            onlyChangedFrom: widget.product,
-          );
-          messenger.showSnackBar(const SnackBar(content: Text('Product updated')));
-        } catch (e) {
-          messenger.showSnackBar(
-            SnackBar(
-              content: Text(e.toString().replaceFirst('Exception: ', '')),
-              backgroundColor: Colors.red.shade700,
-            ),
-          );
-        }
-        return;
-      }
-
-      if (_isEdit) {
-        await _productRepo.updateProduct(
-          product,
-          includeCatalogImage: hasNewCatalog,
-          includeFullImage: hasNewFull || seedFullFromCatalog,
-          onlyChangedFrom: widget.product,
-        );
-      } else {
-        await _productRepo.createProduct(product, rates);
-      }
-
+      // Leave the form as soon as details/images are ready — Firestore write
+      // continues (with a short ack timeout) so Saving… cannot stick.
+      final messenger = ScaffoldMessenger.of(context);
+      final navigator = Navigator.of(context);
+      final wasEdit = _isEdit;
       await _dismissProgress();
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
-      final message = _isEdit ? 'Product updated' : 'Product added';
-      Navigator.of(context).pop(true);
-      messenger.showSnackBar(SnackBar(content: Text(message)));
+      navigator.pop(true);
+      messenger.showSnackBar(
+        SnackBar(content: Text(wasEdit ? 'Saving product…' : 'Adding product…')),
+      );
+
+      try {
+        if (wasEdit) {
+          await _productRepo.updateProduct(
+            product,
+            includeCatalogImage: hasNewCatalog,
+            includeFullImage: hasNewFull || seedFullFromCatalog,
+            onlyChangedFrom: widget.product,
+          );
+        } else {
+          await _productRepo.createProduct(product, rates);
+        }
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(content: Text(wasEdit ? 'Product updated' : 'Product added')),
+        );
+      } catch (e) {
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
     } catch (e) {
       await _dismissProgress();
       if (!mounted) return;

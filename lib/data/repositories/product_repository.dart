@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:sj_app/core/firestore/firestore_client.dart';
 import 'package:sj_app/core/firestore/firestore_paths.dart';
@@ -103,20 +105,35 @@ class ProductRepository {
 
   /// Live catalog stream. Soft-deleted products are always excluded so the
   /// shop home never shows trash.
-  Stream<List<ProductModel>> watchProducts({bool includeDeleted = false}) async* {
+  ///
+  /// [onPrimeProgress] reports 0–1 while the first snapshot is being parsed
+  /// (so splash UI can keep moving instead of freezing on the main isolate).
+  Stream<List<ProductModel>> watchProducts({
+    bool includeDeleted = false,
+    void Function(double fraction)? onPrimeProgress,
+  }) async* {
     final cache = <String, ProductModel>{};
     var primed = false;
 
     await for (final snap in resilientQuerySnapshots(_products)) {
       if (!primed) {
         cache.clear();
+        final total = snap.docs.length;
+        var i = 0;
         for (final doc in snap.docs) {
           try {
             cache[doc.id] = ProductModel.fromMap(doc.id, doc.data());
           } catch (_) {
             // Skip a single corrupt document instead of failing the whole catalog.
           }
+          i++;
+          // Yield to the event loop so splash timers / frames can run.
+          if (i % 20 == 0 || i == total) {
+            onPrimeProgress?.call(total == 0 ? 1.0 : i / total);
+            await Future<void>.delayed(Duration.zero);
+          }
         }
+        onPrimeProgress?.call(1.0);
         primed = true;
       } else {
         // Incremental: only re-parse docs that actually changed (avoids re-decoding
@@ -267,18 +284,24 @@ class ProductRepository {
     final priced = product.withRecalculatedPrice(rates);
 
     // Prevent reissuing IDs when counter was reset/lowered while products remain.
-    await ensureProductCodeCounterSynced();
+    try {
+      await ensureProductCodeCounterSynced().timeout(const Duration(seconds: 4));
+    } on TimeoutException {
+      // Counter sync is best-effort; transaction below still allocates a code.
+    }
 
-    final code = await _db.runTransaction((tx) async {
-      final snap = await tx.get(_codeCounterRef);
-      final last = (snap.data()?['last'] as num?)?.toInt() ?? 0;
-      final next = last + 1;
-      if (next > _maxProductCodeNum) {
-        throw StateError('Product ID limit reached (SJ-999999)');
-      }
-      tx.set(_codeCounterRef, {'last': next});
-      return formatProductCode(next);
-    });
+    final code = await _db
+        .runTransaction((tx) async {
+          final snap = await tx.get(_codeCounterRef);
+          final last = (snap.data()?['last'] as num?)?.toInt() ?? 0;
+          final next = last + 1;
+          if (next > _maxProductCodeNum) {
+            throw StateError('Product ID limit reached (SJ-999999)');
+          }
+          tx.set(_codeCounterRef, {'last': next});
+          return formatProductCode(next);
+        })
+        .timeout(const Duration(seconds: 8));
 
     final productRef = _products.doc();
     final payload = {
@@ -287,8 +310,12 @@ class ProductRepository {
       'createdAt': FieldValue.serverTimestamp(),
     };
 
+    final write = productRef.set(payload);
+    unawaited(write.then((_) {}, onError: (_) {}));
     try {
-      await productRef.set(payload);
+      await write.timeout(const Duration(seconds: 4));
+    } on TimeoutException {
+      // Doc often already synced; do not keep the save UI spinning.
     } on FirebaseException catch (e) {
       if (e.code == 'invalid-argument' || (e.message ?? '').toLowerCase().contains('size')) {
         throw Exception('Product image is too large to save. Use a smaller photo and try again.');
@@ -333,8 +360,12 @@ class ProductRepository {
 
     if (map.isEmpty) return;
 
+    final write = _products.doc(product.id).update(map);
+    unawaited(write.then((_) {}, onError: (_) {}));
     try {
-      await _products.doc(product.id).update(map);
+      await write.timeout(const Duration(seconds: 4));
+    } on TimeoutException {
+      // Update often already synced while client ack hangs.
     } on FirebaseException catch (e) {
       if (e.code == 'invalid-argument' ||
           (e.message ?? '').toLowerCase().contains('size')) {

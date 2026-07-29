@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:sj_app/core/firestore/firestore_user_message.dart';
 import 'package:sj_app/core/theme/app_theme.dart';
 import 'package:sj_app/core/widgets/admin_page_scaffold.dart';
 import 'package:sj_app/data/models/pawn_ticket.dart';
@@ -25,6 +28,8 @@ class _AdminPawnScreenState extends State<AdminPawnScreen> {
   DateTime? _openFrom;
   DateTime? _openTo;
   bool _filtersExpanded = false;
+  bool _showDeleted = false;
+  bool _busy = false;
 
   final _currency = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
   final _dateFmt = DateFormat('dd MMM yyyy');
@@ -109,35 +114,270 @@ class _AdminPawnScreenState extends State<AdminPawnScreen> {
     });
   }
 
+  Future<void> _softDeleteOne(PawnTicket t) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete ticket?'),
+        content: Text(
+          'Soft-delete ${t.ticketNo.isEmpty ? 'this ticket' : t.ticketNo}? '
+          'It will move to deleted.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await _repo.softDelete(t.id);
+      if (!mounted) return;
+      _showSnack('Ticket deleted');
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack(firestoreUserMessage(e, action: 'Delete ticket'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _restoreOne(PawnTicket t) async {
+    setState(() => _busy = true);
+    try {
+      await _repo.restore(t.id);
+      if (!mounted) return;
+      _showSnack('Ticket restored');
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack(firestoreUserMessage(e, action: 'Restore ticket'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteForeverOne(PawnTicket t) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete forever?'),
+        content: Text(
+          'Permanently delete ${t.ticketNo.isEmpty ? 'this ticket' : t.ticketNo}? '
+          'This cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Delete forever'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await _repo.permanentlyDelete(t.id);
+      if (!mounted) return;
+      _showSnack('Ticket permanently deleted');
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack(firestoreUserMessage(e, action: 'Delete forever'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<T?> _runWithProgressDialog<T>(Future<T> Function() work) async {
+    if (!mounted) return null;
+    BuildContext? dialogContext;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        useRootNavigator: true,
+        builder: (ctx) {
+          dialogContext = ctx;
+          return const PopScope(
+            canPop: false,
+            child: Center(
+              child: Card(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: CircularProgressIndicator(),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    try {
+      return await work();
+    } finally {
+      final ctx = dialogContext;
+      if (ctx != null && ctx.mounted) {
+        Navigator.of(ctx).pop();
+      }
+    }
+  }
+
+  Future<void> _softDeleteAll() async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete all tickets?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Soft-deletes every live pawn ticket. Type DELETE to confirm.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              decoration: const InputDecoration(labelText: 'Type DELETE', isDense: true),
+              autofocus: true,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim() == 'DELETE'),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Move to deleted'),
+          ),
+        ],
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final n = await _runWithProgressDialog(() => _repo.softDeleteAllOpenTickets());
+      if (!mounted) return;
+      _showSnack(n == null || n == 0 ? 'Nothing to clear' : 'Moved $n ticket(s) to deleted');
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack(firestoreUserMessage(e, action: 'Clear tickets'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _clearTrash() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Permanently clear deleted?'),
+        content: const Text(
+          'Permanently removes soft-deleted tickets. Cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Clear permanently'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final n = await _runWithProgressDialog(() => _repo.permanentlyClearDeletedTickets());
+      if (!mounted) return;
+      _showSnack(n == null || n == 0 ? 'Trash already empty' : 'Removed $n deleted ticket(s)');
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack(firestoreUserMessage(e, action: 'Clear trash'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AdminPageScaffold(
       title: 'Pawn / Pledge',
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () async {
-          final created = await Navigator.of(context).push<bool>(
-            MaterialPageRoute(builder: (_) => const AdminPawnFormScreen()),
-          );
-          if (created == true && mounted) setState(() {});
-        },
-        backgroundColor: AppColors.deepGold,
-        icon: const Icon(Icons.add),
-        label: const Text('New ticket'),
-      ),
+      actions: [
+        IconButton(
+          tooltip: _showDeleted ? 'Clear trash' : 'Delete all tickets',
+          onPressed: _busy ? null : (_showDeleted ? _clearTrash : _softDeleteAll),
+          icon: Icon(
+            _showDeleted ? Icons.delete_forever_outlined : Icons.delete_sweep_outlined,
+            color: Colors.red.shade700,
+          ),
+        ),
+      ],
+      floatingActionButton: _showDeleted
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () async {
+                final created = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(builder: (_) => const AdminPawnFormScreen()),
+                );
+                if (created == true && mounted) setState(() {});
+              },
+              backgroundColor: AppColors.deepGold,
+              icon: const Icon(Icons.add),
+              label: const Text('New ticket'),
+            ),
       body: StreamBuilder<List<PawnTicket>>(
-        stream: _repo.watchTickets(),
+        stream: _repo.watchTickets(includeDeleted: _showDeleted),
         builder: (context, snap) {
           if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
           if (snap.hasError) {
-            return Center(child: Text('Error: ${snap.error}'));
+            return Center(child: Text(firestoreUserMessage(snap.error!)));
           }
           final all = snap.data ?? [];
           final list = _filtered(all);
 
           return Column(
             children: [
+              Material(
+                color: AppColors.softGoldBg.withValues(alpha: 0.45),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Row(
+                    children: [
+                      FilterChip(
+                        label: Text(_showDeleted ? 'Showing deleted' : 'Show deleted'),
+                        selected: _showDeleted,
+                        onSelected: _busy ? null : (v) => setState(() => _showDeleted = v),
+                      ),
+                      const Spacer(),
+                      if (_busy)
+                        const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
                 child: Container(
@@ -252,10 +492,12 @@ class _AdminPawnScreenState extends State<AdminPawnScreen> {
               ),
               Expanded(
                 child: list.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: Text(
-                          'No pawn tickets found',
-                          style: TextStyle(color: Colors.black54),
+                          _showDeleted
+                              ? 'No deleted tickets'
+                              : 'No pawn tickets found',
+                          style: const TextStyle(color: Colors.black54),
                         ),
                       )
                     : ListView.separated(
@@ -295,10 +537,37 @@ class _AdminPawnScreenState extends State<AdminPawnScreen> {
                                             ),
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
+                                        if (!t.isDeleted)
+                                          IconButton(
+                                            tooltip: 'Delete',
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed:
+                                                _busy ? null : () => _softDeleteOne(t),
+                                            icon: const Icon(Icons.delete_outline, size: 20),
+                                          )
+                                        else ...[
+                                          IconButton(
+                                            tooltip: 'Restore',
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed:
+                                                _busy ? null : () => _restoreOne(t),
+                                            icon: const Icon(Icons.restore, size: 20),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Delete forever',
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed:
+                                                _busy ? null : () => _deleteForeverOne(t),
+                                            icon: Icon(
+                                              Icons.delete_forever,
+                                              size: 20,
+                                              color: Colors.red.shade700,
+                                            ),
+                                          ),
+                                        ],
                                         Flexible(
                                           child: Text(
-                                            t.status,
+                                            t.isDeleted ? 'Deleted' : t.status,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             textAlign: TextAlign.end,
@@ -344,7 +613,7 @@ class _AdminPawnScreenState extends State<AdminPawnScreen> {
                                         ),
                                       ),
                                     ),
-                                    if (PawnStatus.isOpen(t.status))
+                                    if (PawnStatus.isOpen(t.status) && !t.isDeleted)
                                       Text(
                                         'Balance now ${_currency.format(t.balanceAsOf())}',
                                         maxLines: 1,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
+import 'package:sj_app/core/firestore/firestore_user_message.dart';
 import 'package:sj_app/core/theme/app_theme.dart';
 import 'package:sj_app/core/widgets/admin_page_scaffold.dart';
 import 'package:sj_app/core/widgets/admin_print_preview_screen.dart';
@@ -35,7 +36,18 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
   bool _searchVisible = false;
   bool _showDeleted = false;
 
+  Stream<List<StoreOrderModel>>? _ordersStream;
+  bool? _streamIncludeDeleted;
+
   bool get _isHistory => widget.history;
+
+  Stream<List<StoreOrderModel>> get _cachedOrdersStream {
+    if (_ordersStream == null || _streamIncludeDeleted != _showDeleted) {
+      _streamIncludeDeleted = _showDeleted;
+      _ordersStream = _repo.watchAll(includeDeleted: _showDeleted);
+    }
+    return _ordersStream!;
+  }
 
   List<String> get _statusChoices =>
       _isHistory ? StoreOrderStatus.history : StoreOrderStatus.current;
@@ -78,7 +90,9 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
     );
     if (result == null || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Order saved. Shop email sending in background.')),
+      const SnackBar(
+        content: Text('Order saved. Shop email will send in the background.'),
+      ),
     );
   }
 
@@ -118,7 +132,7 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(firestoreUserMessage(e))));
     }
   }
 
@@ -149,7 +163,7 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(firestoreUserMessage(e))));
     }
   }
 
@@ -162,7 +176,7 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(firestoreUserMessage(e))));
     }
   }
 
@@ -175,7 +189,7 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
       await _repo.updateStatus(order.id, status);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(firestoreUserMessage(e))));
     }
   }
 
@@ -206,7 +220,7 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(firestoreUserMessage(e))));
     }
   }
 
@@ -219,7 +233,7 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(firestoreUserMessage(e))));
     }
   }
 
@@ -270,7 +284,7 @@ class _AdminStoreOrdersScreenState extends State<AdminStoreOrdersScreen> {
         label: const Text('New order'),
       ),
       body: StreamBuilder<List<StoreOrderModel>>(
-        stream: _repo.watchAll(includeDeleted: _showDeleted),
+        stream: _cachedOrdersStream,
         builder: (context, snap) {
           if (snap.hasError) {
             return Center(
@@ -775,8 +789,9 @@ class _AddStoreOrderScreenState extends State<AddStoreOrderScreen> {
       Navigator.of(context).pop(result);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(firestoreUserMessage(e))));
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 

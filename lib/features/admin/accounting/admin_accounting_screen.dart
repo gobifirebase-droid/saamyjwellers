@@ -128,26 +128,30 @@ class _AdminAccountingScreenState extends State<AdminAccountingScreen> with Sing
     );
     if (actual == null || !mounted) return;
 
+    // closeDay returns immediately; archive / clear / email run in background.
+    _openingCtrl.clear();
     try {
-      final result = await _repo.closeDay(actualCounterBalance: actual);
-      _openingCtrl.clear();
+      final result = await _repo.closeDay(
+        actualCounterBalance: actual,
+        openDay: day,
+      );
       if (!mounted) return;
-      if (result.emailSent) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Day closed — report emailed to shop')),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Day closed — saved to history. Email failed: ${result.emailError ?? 'unknown error'}',
-            ),
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.emailPending
+                ? 'Day closed. Close-day email sending now (check Pending emails if it fails).'
+                : result.emailSent
+                    ? 'Day closed — report emailed to shop'
+                    : 'Day closed — saved to history. Email failed: ${result.emailError ?? 'unknown error'}',
           ),
-        );
-      }
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Close failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Close failed: $e')),
+      );
     }
   }
 

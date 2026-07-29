@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:sj_app/core/firestore/firestore_user_message.dart';
 import 'package:sj_app/core/theme/app_theme.dart';
 import 'package:sj_app/core/widgets/admin_page_scaffold.dart';
 import 'package:sj_app/data/models/product_model.dart';
@@ -269,7 +270,7 @@ class _AdminProductBulkScreenState extends State<AdminProductBulkScreen> {
       await _refreshCount();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(firestoreUserMessage(e))));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

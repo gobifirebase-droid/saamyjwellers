@@ -39,25 +39,120 @@ class StoreOrderRepository {
   Stream<List<StoreOrderModel>> watchAll({
     int limit = 300,
     bool includeDeleted = false,
-  }) {
-    return resilientQuerySnapshots(_orders.limit(limit)).map((snap) {
-      var list =
-          snap.docs.map((d) => StoreOrderModel.fromMap(d.id, d.data())).toList();
-      list = includeDeleted
-          ? list.where((e) => e.isDeleted).toList()
-          : list.where((e) => !e.isDeleted).toList();
-      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return list;
-    });
+  }) async* {
+    final cache = <String, StoreOrderModel>{};
+    var primed = false;
+
+    await for (final snap in resilientQuerySnapshots(_orders.limit(limit))) {
+      if (!primed) {
+        cache.clear();
+        var i = 0;
+        for (final doc in snap.docs) {
+          try {
+            cache[doc.id] = StoreOrderModel.fromMap(doc.id, doc.data());
+          } catch (_) {}
+          i++;
+          // Keep UI responsive while priming a large list.
+          if (i % 40 == 0) await Future<void>.delayed(Duration.zero);
+        }
+        primed = true;
+      } else {
+        if (snap.docChanges.isEmpty) continue;
+        for (final change in snap.docChanges) {
+          switch (change.type) {
+            case DocumentChangeType.removed:
+              cache.remove(change.doc.id);
+              break;
+            case DocumentChangeType.added:
+            case DocumentChangeType.modified:
+              final data = change.doc.data();
+              if (data == null) {
+                cache.remove(change.doc.id);
+                break;
+              }
+              try {
+                final prev = cache[change.doc.id];
+                // Email status updates should not re-parse items.
+                if (prev != null &&
+                    (data['customerName'] as String? ?? '') == prev.customerName &&
+                    (data['status'] as String? ?? '') == prev.status &&
+                    ((data['items'] is List) ? (data['items'] as List).length : 0) ==
+                        prev.items.length &&
+                    ((data['advanceReceived'] as num?)?.toDouble() ?? 0) ==
+                        prev.advanceReceived) {
+                  cache[change.doc.id] = prev.copyWith(
+                    emailNotified: data['emailNotified'] as bool? ?? prev.emailNotified,
+                    emailError: data['emailError'] as String? ?? prev.emailError,
+                    pendingEmail: data['pendingEmail'] is Map
+                        ? PendingEmailDraft.fromMap(
+                            Map<String, dynamic>.from(data['pendingEmail'] as Map),
+                          )
+                        : prev.pendingEmail,
+                    deletedAt: SoftDelete.parseDeletedAt(data['deletedAt']),
+                    clearDeletedAt:
+                        SoftDelete.parseDeletedAt(data['deletedAt']) == null &&
+                            prev.deletedAt != null,
+                  );
+                } else {
+                  cache[change.doc.id] =
+                      StoreOrderModel.fromMap(change.doc.id, data);
+                }
+              } catch (_) {
+                cache.remove(change.doc.id);
+              }
+              break;
+          }
+        }
+      }
+
+      final list = cache.values
+          .where((e) => includeDeleted ? e.isDeleted : !e.isDeleted)
+          .toList(growable: false)
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      yield list;
+    }
+  }
+
+  Future<void> _prepareAndSendEmail(String id, StoreOrderModel order) async {
+    PendingEmailDraft? draft;
+    try {
+      final shop = await _shopSettings.get().timeout(const Duration(seconds: 12));
+      final notifyEmails = shop.orderNotifyEmails;
+      draft = _email.draftStoreOrderPlacedEmail(order, recipients: notifyEmails);
+      // Send first — do not write pendingEmail until a failure (avoids Pending queue flash).
+      await _email.sendPendingDraft(draft);
+      await _orders.doc(id).update({
+        'emailNotified': true,
+        'emailNotifiedAt': DateTime.now().toIso8601String(),
+        'shopNotifyEmail': draft.recipientsLabel,
+        'pendingEmail': draft.toMap(),
+        'emailError': FieldValue.delete(),
+      });
+    } catch (e) {
+      final err = e.toString().replaceFirst('Exception: ', '');
+      try {
+        await _orders.doc(id).update({
+          'emailNotified': false,
+          'emailError': err,
+          if (draft != null) 'pendingEmail': draft.toMap(),
+          if (draft != null) 'shopNotifyEmail': draft.recipientsLabel,
+        });
+      } catch (_) {
+        // Order save already succeeded; pending-email mark is best-effort.
+      }
+    }
   }
 
   Stream<List<StoreOrderModel>> watchPendingEmail({int limit = 300}) {
     return watchAll(limit: limit).map(
-      (list) => list.where((e) => !e.emailNotified).toList(growable: false),
+      (list) => list
+          .where((e) => !e.emailNotified && e.emailError.trim().isNotEmpty)
+          .toList(growable: false),
     );
   }
 
-  /// Creates order + pending draft; EmailJS runs in background after save.
+  /// Creates the order immediately, then drafts/sends shop email in background.
+  /// On email failure the order stays with [pendingEmail] for later resend.
   Future<CreateStoreOrderResult> createOrder({
     required String customerName,
     required String mobileNumber,
@@ -72,10 +167,6 @@ class StoreOrderRepository {
     if (name.isEmpty) throw Exception('Customer name is required.');
     if (mobile.isEmpty) throw Exception('Mobile number is required.');
 
-    final shop = await _shopSettings.get();
-    final notifyEmails = shop.orderNotifyEmails;
-    final notifyEmail = notifyEmails.join(', ');
-
     final doc = _orders.doc();
     final order = StoreOrderModel(
       id: doc.id,
@@ -89,36 +180,24 @@ class StoreOrderRepository {
       createdBy: createdBy,
     );
 
-    final draft = _email.draftStoreOrderPlacedEmail(order, recipients: notifyEmails);
-
-    await doc.set({
+    // Save first — do not wait for shop settings or EmailJS.
+    // Cap wait: Firestore can ack late while the doc is already visible in Console.
+    final write = doc.set({
       ...order.toMap(),
       'emailNotified': false,
-      'shopNotifyEmail': notifyEmail,
-      'pendingEmail': draft.toMap(),
     });
-
-    unawaited(_trySendEmail(doc.id, draft));
-
-    return CreateStoreOrderResult(
-      order: order.copyWith(pendingEmail: draft),
-    );
-  }
-
-  Future<void> _trySendEmail(String id, PendingEmailDraft draft) async {
+    // Avoid unhandled late errors if we proceed after timeout.
+    unawaited(write.then((_) {}, onError: (_) {}));
     try {
-      await _email.sendPendingDraft(draft);
-      await _orders.doc(id).update({
-        'emailNotified': true,
-        'emailNotifiedAt': DateTime.now().toIso8601String(),
-        'emailError': FieldValue.delete(),
-      });
-    } catch (e) {
-      await _orders.doc(id).update({
-        'emailNotified': false,
-        'emailError': e.toString().replaceFirst('Exception: ', ''),
-      });
+      await write.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      // Continue — write is often already synced; UI must not stay on "Saving…".
     }
+
+    // Always start email after the write attempt (never gated on UI).
+    unawaited(_prepareAndSendEmail(doc.id, order));
+
+    return CreateStoreOrderResult(order: order);
   }
 
   Future<void> updateStatus(String id, String status) async {

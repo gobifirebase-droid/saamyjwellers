@@ -5,6 +5,7 @@ import 'package:sj_app/core/firestore/firestore_client.dart';
 import 'package:sj_app/core/firestore/firestore_paths.dart';
 import 'package:sj_app/core/firestore/resilient_snapshots.dart';
 import 'package:sj_app/data/models/product_model.dart';
+import 'package:sj_app/data/models/soft_delete.dart';
 import 'package:sj_app/data/repositories/product_repository.dart';
 
 /// Firestore access for live metal rates (`rates/current`) and their history.
@@ -72,11 +73,76 @@ class RateRepository {
     );
   }
 
-  Stream<List<MetalRatesHistoryEntry>> watchRateHistory({int limit = 50}) {
+  Stream<List<MetalRatesHistoryEntry>> watchRateHistory({
+    int limit = 50,
+    bool includeDeleted = false,
+  }) {
     return resilientQuerySnapshots(
       _historyRef.orderBy('updatedAt', descending: true).limit(limit),
     ).map(
-      (snap) => snap.docs.map((d) => MetalRatesHistoryEntry.fromMap(d.id, d.data())).toList(),
+      (snap) {
+        final list = snap.docs
+            .map((d) => MetalRatesHistoryEntry.fromMap(d.id, d.data()))
+            .where((e) => includeDeleted ? e.isDeleted : !e.isDeleted)
+            .toList();
+        return list;
+      },
     );
+  }
+
+  Future<void> softDeleteHistoryEntry(String id) async {
+    await _historyRef.doc(id).update(SoftDelete.markFields());
+  }
+
+  /// Soft-deletes every live history snapshot. Returns count moved to deleted.
+  Future<int> softDeleteAllHistory() async {
+    var n = 0;
+    QueryDocumentSnapshot<Map<String, dynamic>>? cursor;
+    while (true) {
+      Query<Map<String, dynamic>> q = _historyRef.limit(400);
+      if (cursor != null) {
+        q = q.startAfterDocument(cursor);
+      }
+      final snap = await q.get();
+      if (snap.docs.isEmpty) break;
+      cursor = snap.docs.last;
+      final batch = _db.batch();
+      var batchCount = 0;
+      for (final doc in snap.docs) {
+        if (SoftDelete.parseDeletedAt(doc.data()['deletedAt']) != null) continue;
+        batch.update(doc.reference, SoftDelete.markFields());
+        batchCount++;
+        n++;
+      }
+      if (batchCount > 0) await batch.commit();
+      if (snap.docs.length < 400) break;
+    }
+    return n;
+  }
+
+  /// Permanently removes soft-deleted rate history docs.
+  Future<int> permanentlyClearDeletedHistory() async {
+    var n = 0;
+    QueryDocumentSnapshot<Map<String, dynamic>>? cursor;
+    while (true) {
+      Query<Map<String, dynamic>> q = _historyRef.limit(400);
+      if (cursor != null) {
+        q = q.startAfterDocument(cursor);
+      }
+      final snap = await q.get();
+      if (snap.docs.isEmpty) break;
+      cursor = snap.docs.last;
+      final batch = _db.batch();
+      var batchCount = 0;
+      for (final doc in snap.docs) {
+        if (SoftDelete.parseDeletedAt(doc.data()['deletedAt']) == null) continue;
+        batch.delete(doc.reference);
+        batchCount++;
+        n++;
+      }
+      if (batchCount > 0) await batch.commit();
+      if (snap.docs.length < 400) break;
+    }
+    return n;
   }
 }

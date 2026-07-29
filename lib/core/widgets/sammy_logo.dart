@@ -552,7 +552,7 @@ class BrandLogoMark extends StatelessWidget {
   }
 }
 
-/// Logo-style stacked gold wordmark: SAAMY / JEWELLERS / Jewelles.
+/// Logo-style stacked gold wordmark: SAAMY / JEWELLERS / 916 HALLMARK JEWELLES.
 class LogoStyleWordmark extends StatelessWidget {
   const LogoStyleWordmark({super.key, this.compact = false});
 
@@ -628,7 +628,7 @@ class LogoStyleWordmark extends StatelessWidget {
                 shaderCallback: (bounds) =>
                     const LinearGradient(colors: [gold, goldDeep]).createShader(bounds),
                 child: Text(
-                  'Jewelles',
+                  '916 HALLMARK JEWELLES',
                   style: GoogleFonts.cinzel(
                     fontSize: markSize,
                     fontWeight: FontWeight.w600,

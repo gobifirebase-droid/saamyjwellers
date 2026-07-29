@@ -266,7 +266,15 @@ class _CatalogScreenState extends State<CatalogScreen> {
       );
       if (!mounted) return;
       Navigator.of(context).pop(); // loading
-      final settings = await _catalogData.shopSettingsRepository.get();
+      // Prefer cached settings — do not block thank-you on another Firestore get.
+      ShopSettings settings;
+      try {
+        settings = await _catalogData.shopSettingsRepository
+            .get()
+            .timeout(const Duration(seconds: 2));
+      } catch (_) {
+        settings = ShopSettings.defaults();
+      }
       if (!mounted) return;
       await showEnquirySubmittedDialog(
         context: context,

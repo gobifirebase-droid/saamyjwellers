@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:sj_app/core/firestore/firestore_user_message.dart';
 import 'package:sj_app/core/theme/app_theme.dart';
 import 'package:sj_app/core/widgets/admin_page_scaffold.dart';
 import 'package:sj_app/data/models/enquiry_model.dart';
@@ -176,7 +179,7 @@ class _AdminEnquiriesScreenState extends State<AdminEnquiriesScreen> {
       await _repo.updateStatus(enquiry.id, status);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(firestoreUserMessage(e))));
     }
   }
 
@@ -216,7 +219,7 @@ class _AdminEnquiriesScreenState extends State<AdminEnquiriesScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(firestoreUserMessage(e))));
     }
   }
 
@@ -239,15 +242,51 @@ class _AdminEnquiriesScreenState extends State<AdminEnquiriesScreen> {
       ),
     );
     if (ok != true || !mounted) return;
+
+    BuildContext? dialogContext;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        useRootNavigator: true,
+        builder: (ctx) {
+          dialogContext = ctx;
+          return const PopScope(
+            canPop: false,
+            child: Center(
+              child: Card(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: CircularProgressIndicator(),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
     try {
       final n = await _repo.clearDeletedEnquiries();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
         SnackBar(content: Text('Permanently deleted $n enquiry(ies)')),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(content: Text(firestoreUserMessage(e, action: 'Clear trash'))),
+      );
+    } finally {
+      final ctx = dialogContext;
+      if (ctx != null && ctx.mounted) {
+        Navigator.of(ctx).pop();
+      }
     }
   }
 
@@ -260,7 +299,7 @@ class _AdminEnquiriesScreenState extends State<AdminEnquiriesScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(firestoreUserMessage(e))));
     }
   }
 

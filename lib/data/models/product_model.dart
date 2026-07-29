@@ -651,18 +651,23 @@ class MetalRatesHistoryEntry {
   final String id;
   final MetalRates rates;
   final String updatedBy;
+  final DateTime? deletedAt;
 
   const MetalRatesHistoryEntry({
     required this.id,
     required this.rates,
     this.updatedBy = '',
+    this.deletedAt,
   });
+
+  bool get isDeleted => SoftDelete.isDeleted(deletedAt);
 
   factory MetalRatesHistoryEntry.fromMap(String id, Map<String, dynamic> map) {
     return MetalRatesHistoryEntry(
       id: id,
       rates: MetalRates.fromMap(map),
       updatedBy: map['updatedBy'] as String? ?? '',
+      deletedAt: SoftDelete.parseDeletedAt(map['deletedAt']),
     );
   }
 }

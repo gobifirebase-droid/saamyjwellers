@@ -36,7 +36,8 @@ class EnquiryRepository {
   CollectionReference<Map<String, dynamic>> get _enquiries =>
       _db.collection(FirestorePaths.enquiries);
 
-  /// Saves enquiry + pending draft, returns immediately, then tries EmailJS.
+  /// Saves enquiry immediately, then drafts/sends shop email in background.
+  /// On email failure the enquiry stays with [emailError] for Pending emails retry.
   Future<SubmitEnquiryResult> submitInterest({
     required String customerName,
     required String mobileNumber,
@@ -55,9 +56,6 @@ class EnquiryRepository {
     if (mobile.isEmpty) throw Exception('Mobile number is required.');
     if (cityValue.isEmpty) throw Exception('City is required.');
 
-    final shop = await _shopSettings.get();
-    final notifyEmails = shop.enquiryNotifyEmails;
-    final notifyEmail = notifyEmails.join(', ');
     final approxTotal = items.fold<double>(0, (acc, item) => acc + item.linePaidTotal);
     final now = DateTime.now();
     final doc = _enquiries.doc();
@@ -67,19 +65,8 @@ class EnquiryRepository {
     final customerEmail = email.trim();
     final customerNotes = notes.trim();
 
-    final draft = _email.draftInterestEmail(
-      enquiryId: doc.id,
-      customerName: name,
-      mobile: mobile,
-      email: customerEmail,
-      city: cityValue,
-      notes: customerNotes,
-      items: items,
-      recipients: notifyEmails,
-      submittedAt: now,
-    );
-
-    await doc.set({
+    // Persist first — no shop-settings wait; omit base64 images (keeps write small/fast).
+    final write = doc.set({
       'customerName': name,
       'mobileNumber': mobile,
       'email': customerEmail,
@@ -87,7 +74,7 @@ class EnquiryRepository {
       'notes': customerNotes,
       'userId': userId ?? '',
       'username': username ?? '',
-      'items': items.map((e) => e.toMap()).toList(),
+      'items': items.map(_enquiryItemMap).toList(),
       'productIds': productIds,
       'productCodes': productCodes,
       'approxTotal': approxTotal,
@@ -95,28 +82,80 @@ class EnquiryRepository {
       'status': 'new',
       'createdAt': now.toIso8601String(),
       'emailNotified': false,
-      'shopNotifyEmail': notifyEmail,
-      'pendingEmail': draft.toMap(),
     });
+    unawaited(write.then((_) {}, onError: (_) {}));
+    try {
+      await write.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      // Doc often already synced; do not keep the submit spinner spinning.
+    }
 
-    unawaited(_trySendEmail(doc.id, draft));
+    unawaited(
+      _prepareAndSendEmail(
+        enquiryId: doc.id,
+        customerName: name,
+        mobile: mobile,
+        email: customerEmail,
+        city: cityValue,
+        notes: customerNotes,
+        items: items,
+        submittedAt: now,
+      ),
+    );
 
     return SubmitEnquiryResult(enquiryId: doc.id);
   }
 
-  Future<void> _trySendEmail(String enquiryId, PendingEmailDraft draft) async {
+  /// Enquiry line payload without heavy catalog photos.
+  static Map<String, dynamic> _enquiryItemMap(CartItem item) {
+    final map = item.toMap();
+    map['imageUrl'] = '';
+    return map;
+  }
+
+  Future<void> _prepareAndSendEmail({
+    required String enquiryId,
+    required String customerName,
+    required String mobile,
+    required String email,
+    required String city,
+    required String notes,
+    required List<CartItem> items,
+    required DateTime submittedAt,
+  }) async {
+    PendingEmailDraft? draft;
     try {
+      final shop = await _shopSettings.get().timeout(const Duration(seconds: 12));
+      final notifyEmails = shop.enquiryNotifyEmails;
+      draft = _email.draftInterestEmail(
+        enquiryId: enquiryId,
+        customerName: customerName,
+        mobile: mobile,
+        email: email,
+        city: city,
+        notes: notes,
+        items: items,
+        recipients: notifyEmails,
+        submittedAt: submittedAt,
+      );
       await _email.sendPendingDraft(draft);
       await _enquiries.doc(enquiryId).update({
         'emailNotified': true,
         'emailNotifiedAt': DateTime.now().toIso8601String(),
+        'shopNotifyEmail': draft.recipientsLabel,
+        'pendingEmail': draft.toMap(),
         'emailError': FieldValue.delete(),
       });
     } catch (e) {
-      await _enquiries.doc(enquiryId).update({
-        'emailNotified': false,
-        'emailError': e.toString().replaceFirst('Exception: ', ''),
-      });
+      final err = e.toString().replaceFirst('Exception: ', '');
+      try {
+        await _enquiries.doc(enquiryId).update({
+          'emailNotified': false,
+          'emailError': err,
+          if (draft != null) 'pendingEmail': draft.toMap(),
+          if (draft != null) 'shopNotifyEmail': draft.recipientsLabel,
+        });
+      } catch (_) {}
     }
   }
 
@@ -137,7 +176,9 @@ class EnquiryRepository {
 
   Stream<List<EnquiryModel>> watchPendingEmail({int limit = 200}) {
     return watchAllEnquiries(limit: limit).map(
-      (list) => list.where((e) => !e.emailNotified).toList(growable: false),
+      (list) => list
+          .where((e) => !e.emailNotified && e.emailError.trim().isNotEmpty)
+          .toList(growable: false),
     );
   }
 

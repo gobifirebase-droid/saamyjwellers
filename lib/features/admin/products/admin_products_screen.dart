@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:sj_app/core/firestore/firestore_user_message.dart';
 import 'package:sj_app/core/theme/app_theme.dart';
 import 'package:sj_app/core/widgets/admin_page_scaffold.dart';
 import 'package:sj_app/core/widgets/product_image.dart';
@@ -63,6 +64,12 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   /// After Apply, filters collapse so the list starts at the top.
   bool _filtersExpanded = true;
 
+  /// Keep the loading cover until the list has painted once after data arrives.
+  /// Otherwise the spinner vanishes while ListView + images are still building.
+  bool _catalogListReady = false;
+  int _catalogLoadGen = 0;
+  int? _catalogReadyScheduledGen;
+
   /// Multi-select mode for image recompress.
   bool _selectMode = false;
   final Set<String> _selectedIds = {};
@@ -80,6 +87,43 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       _productsStream = _repo.watchProducts(includeDeleted: _showDeleted);
     }
     return _productsStream!;
+  }
+
+  void _beginCatalogLoad() {
+    _catalogListReady = false;
+    _catalogLoadGen++;
+    _catalogReadyScheduledGen = null;
+  }
+
+  void _markCatalogReadyAfterPaint(int gen) {
+    if (_catalogReadyScheduledGen == gen) return;
+    _catalogReadyScheduledGen = gen;
+    // Two frames: first lays out ListView; second lets first tiles paint.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || gen != _catalogLoadGen) return;
+        setState(() => _catalogListReady = true);
+      });
+    });
+  }
+
+  Widget _catalogLoading() {
+    return const Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircularProgressIndicator(),
+          SizedBox(height: 16),
+          Text(
+            'Loading products…',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: Colors.black54,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   bool get _hasActiveFilters =>
@@ -220,6 +264,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       _hasApplied = true;
       _filtersExpanded = false;
       _selectedIds.clear();
+      _beginCatalogLoad();
     });
   }
 
@@ -908,7 +953,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                         } catch (e) {
                                           if (!mounted) return;
                                           ScaffoldMessenger.of(context).showSnackBar(
-                                            SnackBar(content: Text('Failed: $e')),
+                                            SnackBar(content: Text(firestoreUserMessage(e))),
                                           );
                                         }
                                       } else if (value == 'delete') {
@@ -1013,40 +1058,46 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
     if (ok != true || !mounted) return;
 
     final progress = ValueNotifier<int>(0);
+    BuildContext? dialogContext;
     unawaited(
       showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (ctx) => PopScope(
-          canPop: false,
-          child: AlertDialog(
-            content: ValueListenableBuilder<int>(
-              valueListenable: progress,
-              builder: (_, count, _) {
-                return Row(
-                  children: [
-                    const SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Text(
-                        count == 0
-                            ? 'Deleting permanently…'
-                            : 'Deleting in progress…\nDeleted $count so far',
-                        style: const TextStyle(height: 1.35),
+        useRootNavigator: true,
+        builder: (ctx) {
+          dialogContext = ctx;
+          return PopScope(
+            canPop: false,
+            child: AlertDialog(
+              content: ValueListenableBuilder<int>(
+                valueListenable: progress,
+                builder: (_, count, _) {
+                  return Row(
+                    children: [
+                      const SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
                       ),
-                    ),
-                  ],
-                );
-              },
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Text(
+                          count == 0
+                              ? 'Deleting permanently…'
+                              : 'Deleting in progress…\nDeleted $count so far',
+                          style: const TextStyle(height: 1.35),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
+    await Future<void>.delayed(Duration.zero);
 
     try {
       final n = await _repo.clearDeletedProducts(
@@ -1055,15 +1106,23 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
         },
       );
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
         SnackBar(content: Text('Permanently deleted $n product(s)')),
       );
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(content: Text(firestoreUserMessage(e, action: 'Clear trash'))),
+      );
     } finally {
+      final ctx = dialogContext;
+      if (ctx != null && ctx.mounted) {
+        Navigator.of(ctx).pop();
+      }
       progress.dispose();
     }
   }
@@ -1139,6 +1198,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                       _selectedIds.clear();
                       _hasApplied = true;
                       _filtersExpanded = false;
+                      _beginCatalogLoad();
                     }
                   }),
                   onClearDeleted: _clearDeletedProducts,
@@ -1173,10 +1233,26 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                     ),
                   );
                 }
-                if (!snap.hasData) {
-                  return const Center(child: CircularProgressIndicator());
+                if (!snap.hasData ||
+                    snap.connectionState == ConnectionState.waiting) {
+                  return _catalogLoading();
                 }
-                return _buildProductList(snap.data!, currency);
+
+                if (!_catalogListReady) {
+                  _markCatalogReadyAfterPaint(_catalogLoadGen);
+                }
+
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _buildProductList(snap.data!, currency),
+                    if (!_catalogListReady)
+                      ColoredBox(
+                        color: AppColors.cream,
+                        child: _catalogLoading(),
+                      ),
+                  ],
+                );
               },
             ),
           );
@@ -1188,6 +1264,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                   showDeleted: _showDeleted,
                   onChanged: (v) => setState(() {
                     _showDeleted = v;
+                    _beginCatalogLoad();
                     if (v) {
                       _selectMode = false;
                       _selectedIds.clear();
@@ -1243,6 +1320,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                 showDeleted: _showDeleted,
                 onChanged: (v) => setState(() {
                   _showDeleted = v;
+                  _beginCatalogLoad();
                   if (v) {
                     _selectMode = false;
                     _selectedIds.clear();

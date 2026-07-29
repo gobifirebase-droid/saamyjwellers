@@ -22,7 +22,7 @@ class PawnRepository {
     return resilientQuerySnapshots(_tickets).map((snap) {
       final list = snap.docs
           .map((d) => PawnTicket.fromMap(d.id, d.data()))
-          .where((t) => includeDeleted || !t.isDeleted)
+          .where((t) => includeDeleted ? t.isDeleted : !t.isDeleted)
           .toList();
       list.sort((a, b) => b.openDate.compareTo(a.openDate));
       return list;
@@ -223,5 +223,59 @@ class PawnRepository {
 
   Future<void> softDelete(String ticketId) async {
     await _tickets.doc(ticketId).update(SoftDelete.markFields());
+  }
+
+  Future<void> restore(String ticketId) async {
+    await _tickets.doc(ticketId).update(SoftDelete.restoreFields());
+  }
+
+  Future<void> permanentlyDelete(String ticketId) async {
+    await _tickets.doc(ticketId).delete();
+  }
+
+  Future<int> softDeleteAllOpenTickets() async {
+    var n = 0;
+    QueryDocumentSnapshot<Map<String, dynamic>>? cursor;
+    while (true) {
+      Query<Map<String, dynamic>> q = _tickets.limit(400);
+      if (cursor != null) q = q.startAfterDocument(cursor);
+      final snap = await q.get();
+      if (snap.docs.isEmpty) break;
+      cursor = snap.docs.last;
+      final batch = _db.batch();
+      var batchCount = 0;
+      for (final doc in snap.docs) {
+        if (SoftDelete.parseDeletedAt(doc.data()['deletedAt']) != null) continue;
+        batch.update(doc.reference, SoftDelete.markFields());
+        batchCount++;
+        n++;
+      }
+      if (batchCount > 0) await batch.commit();
+      if (snap.docs.length < 400) break;
+    }
+    return n;
+  }
+
+  Future<int> permanentlyClearDeletedTickets() async {
+    var n = 0;
+    QueryDocumentSnapshot<Map<String, dynamic>>? cursor;
+    while (true) {
+      Query<Map<String, dynamic>> q = _tickets.limit(400);
+      if (cursor != null) q = q.startAfterDocument(cursor);
+      final snap = await q.get();
+      if (snap.docs.isEmpty) break;
+      cursor = snap.docs.last;
+      final batch = _db.batch();
+      var batchCount = 0;
+      for (final doc in snap.docs) {
+        if (SoftDelete.parseDeletedAt(doc.data()['deletedAt']) == null) continue;
+        batch.delete(doc.reference);
+        batchCount++;
+        n++;
+      }
+      if (batchCount > 0) await batch.commit();
+      if (snap.docs.length < 400) break;
+    }
+    return n;
   }
 }

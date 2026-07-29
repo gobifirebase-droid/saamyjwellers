@@ -32,10 +32,12 @@ class EmailService {
     if (draft.subject.trim().isEmpty && draft.content.trim().isEmpty) {
       throw Exception('Pending email content is empty.');
     }
+    final settings = await _shopSettings.get();
     await _postToAll(
       recipients: draft.recipients,
       subject: draft.subject,
       content: draft.content,
+      settings: settings,
     );
   }
 
@@ -43,6 +45,7 @@ class EmailService {
     required List<String> recipients,
     required String subject,
     required String content,
+    required ShopSettings settings,
   }) async {
     final unique = <String>[];
     final seen = <String>{};
@@ -59,7 +62,12 @@ class EmailService {
     await Future.wait(
       unique.map((email) async {
         try {
-          await _post(email: email, subject: subject, content: content);
+          await _post(
+            email: email,
+            subject: subject,
+            content: content,
+            settings: settings,
+          );
         } catch (e) {
           errors.add('$email: ${e.toString().replaceFirst('Exception: ', '')}');
         }
@@ -74,12 +82,12 @@ class EmailService {
     required String email,
     required String subject,
     required String content,
+    required ShopSettings settings,
   }) async {
     if (!ShopSettings.isValidEmail(email)) {
       throw Exception('Invalid notify email: $email');
     }
 
-    final settings = await _shopSettings.get();
     if (!settings.hasEmailJsConfig) {
       throw Exception(
         'EmailJS is not configured. Add Service ID, Template ID and Public Key '

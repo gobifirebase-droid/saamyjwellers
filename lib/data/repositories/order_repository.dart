@@ -73,12 +73,8 @@ class OrderRepository {
       placedAt: now,
     );
 
-    final shop = await _shopSettings.get();
-    final notifyEmails = shop.orderNotifyEmails;
-    final notifyEmail = notifyEmails.join(', ');
-    final draft = _email.draftOrderPlacedEmail(order, recipients: notifyEmails);
-
-    await doc.set({
+    // Persist first — shop settings + EmailJS run after return.
+    final write = doc.set({
       'userId': order.userId,
       'username': order.username,
       'customerName': order.customerName,
@@ -96,28 +92,44 @@ class OrderRepository {
       'placedAt': now.toIso8601String(),
       'createdAt': now.toIso8601String(),
       'emailNotified': false,
-      'shopNotifyEmail': notifyEmail,
-      'pendingEmail': draft.toMap(),
     });
+    unawaited(write.then((_) {}, onError: (_) {}));
+    try {
+      await write.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      // Continue — write may already be in Console while the client ack hangs.
+    }
 
-    unawaited(_trySendEmail(order.id, draft));
+    unawaited(_prepareAndSendEmail(order));
 
     return order;
   }
 
-  Future<void> _trySendEmail(String orderId, PendingEmailDraft draft) async {
+  Future<void> _prepareAndSendEmail(OrderModel order) async {
+    PendingEmailDraft? draft;
     try {
+      final shop = await _shopSettings.get().timeout(const Duration(seconds: 12));
+      final notifyEmails = shop.orderNotifyEmails;
+      draft = _email.draftOrderPlacedEmail(order, recipients: notifyEmails);
+      // Send first — only land in Pending emails if this fails.
       await _email.sendPendingDraft(draft);
-      await _orders.doc(orderId).update({
+      await _orders.doc(order.id).update({
         'emailNotified': true,
         'emailNotifiedAt': DateTime.now().toIso8601String(),
+        'shopNotifyEmail': draft.recipientsLabel,
+        'pendingEmail': draft.toMap(),
         'emailError': FieldValue.delete(),
       });
     } catch (e) {
-      await _orders.doc(orderId).update({
-        'emailNotified': false,
-        'emailError': e.toString().replaceFirst('Exception: ', ''),
-      });
+      final err = e.toString().replaceFirst('Exception: ', '');
+      try {
+        await _orders.doc(order.id).update({
+          'emailNotified': false,
+          'emailError': err,
+          if (draft != null) 'pendingEmail': draft.toMap(),
+          if (draft != null) 'shopNotifyEmail': draft.recipientsLabel,
+        });
+      } catch (_) {}
     }
   }
 
@@ -138,7 +150,9 @@ class OrderRepository {
 
   Stream<List<OrderModel>> watchPendingEmail({int limit = 200}) {
     return watchAllOrders(limit: limit).map(
-      (list) => list.where((e) => !e.emailNotified).toList(growable: false),
+      (list) => list
+          .where((e) => !e.emailNotified && e.emailError.trim().isNotEmpty)
+          .toList(growable: false),
     );
   }
 

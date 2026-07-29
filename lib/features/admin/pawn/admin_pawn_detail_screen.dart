@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:sj_app/core/firestore/firestore_user_message.dart';
 import 'package:sj_app/core/theme/app_theme.dart';
 import 'package:sj_app/core/widgets/admin_page_scaffold.dart';
 import 'package:sj_app/core/widgets/admin_print_preview_screen.dart';
@@ -104,7 +105,64 @@ class _AdminPawnDetailScreenState extends State<AdminPawnDetailScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text(firestoreUserMessage(e, action: 'Delete ticket'))),
+      );
+    }
+  }
+
+  Future<void> _restoreTicket() async {
+    try {
+      await _repo.restore(widget.ticketId);
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ticket restored')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(firestoreUserMessage(e, action: 'Restore ticket'))),
+      );
+    }
+  }
+
+  Future<void> _deleteForeverTicket() async {
+    final t = _ticket;
+    if (t == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.cream,
+        title: const Text('Delete forever?'),
+        content: Text(
+          'Permanently delete ${t.ticketNo.isEmpty ? 'this ticket' : t.ticketNo}? '
+          'This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            child: const Text('Delete forever'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _repo.permanentlyDelete(widget.ticketId);
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ticket permanently deleted')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(firestoreUserMessage(e, action: 'Delete forever'))),
       );
     }
   }
@@ -263,23 +321,36 @@ class _AdminPawnDetailScreenState extends State<AdminPawnDetailScreen> {
             onPressed: _printTicket,
             icon: const Icon(Icons.print_outlined),
           ),
-          IconButton(
-            tooltip: 'Edit',
-            onPressed: () async {
-              final changed = await Navigator.of(context).push<bool>(
-                MaterialPageRoute(
-                  builder: (_) => AdminPawnFormScreen(ticket: t),
-                ),
-              );
-              if (changed == true) _reload();
-            },
-            icon: const Icon(Icons.edit_outlined),
-          ),
-          IconButton(
-            tooltip: 'Delete',
-            onPressed: _deleteTicket,
-            icon: const Icon(Icons.delete_outline),
-          ),
+          if (!t.isDeleted) ...[
+            IconButton(
+              tooltip: 'Edit',
+              onPressed: () async {
+                final changed = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(
+                    builder: (_) => AdminPawnFormScreen(ticket: t),
+                  ),
+                );
+                if (changed == true) _reload();
+              },
+              icon: const Icon(Icons.edit_outlined),
+            ),
+            IconButton(
+              tooltip: 'Delete',
+              onPressed: _deleteTicket,
+              icon: const Icon(Icons.delete_outline),
+            ),
+          ] else ...[
+            IconButton(
+              tooltip: 'Restore',
+              onPressed: _restoreTicket,
+              icon: const Icon(Icons.restore),
+            ),
+            IconButton(
+              tooltip: 'Delete forever',
+              onPressed: _deleteForeverTicket,
+              icon: const Icon(Icons.delete_forever),
+            ),
+          ],
         ],
       ],
       body: _loading
@@ -486,17 +557,36 @@ class _AdminPawnDetailScreenState extends State<AdminPawnDetailScreen> {
                               icon: const Icon(Icons.print_outlined),
                               label: const Text('Print'),
                             ),
-                            OutlinedButton.icon(
-                              onPressed: _deleteTicket,
-                              icon: const Icon(
-                                Icons.delete_outline,
-                                color: Colors.redAccent,
+                            if (!t.isDeleted)
+                              OutlinedButton.icon(
+                                onPressed: _deleteTicket,
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  color: Colors.redAccent,
+                                ),
+                                label: const Text(
+                                  'Delete',
+                                  style: TextStyle(color: Colors.redAccent),
+                                ),
+                              )
+                            else ...[
+                              OutlinedButton.icon(
+                                onPressed: _restoreTicket,
+                                icon: const Icon(Icons.restore),
+                                label: const Text('Restore'),
                               ),
-                              label: const Text(
-                                'Delete',
-                                style: TextStyle(color: Colors.redAccent),
+                              OutlinedButton.icon(
+                                onPressed: _deleteForeverTicket,
+                                icon: Icon(
+                                  Icons.delete_forever,
+                                  color: Colors.red.shade700,
+                                ),
+                                label: Text(
+                                  'Delete forever',
+                                  style: TextStyle(color: Colors.red.shade700),
+                                ),
                               ),
-                            ),
+                            ],
                           ],
                         ),
                         const SizedBox(height: 16),

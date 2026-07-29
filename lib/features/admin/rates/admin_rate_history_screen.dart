@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:sj_app/core/firestore/firestore_user_message.dart';
 import 'package:sj_app/core/theme/app_theme.dart';
 import 'package:sj_app/core/widgets/admin_page_scaffold.dart';
 import 'package:sj_app/data/models/product_model.dart';
@@ -61,6 +62,8 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
   _RateOp _rateOp = _RateOp.any;
   DateTimeRange? _customRange;
   bool _filtersVisible = false;
+  bool _showDeleted = false;
+  bool _busy = false;
 
   bool get _hasActiveFilters {
     final hasRate = _rateOp != _RateOp.any && _rateValueCtrl.text.trim().isNotEmpty;
@@ -160,11 +163,129 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
     });
   }
 
+  Future<void> _softDeleteOne(MetalRatesHistoryEntry e) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete rate entry?'),
+        content: Text(
+          'Soft-delete rates saved on '
+          '${_dateFmt.format(e.rates.updatedAt.toLocal())}?',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await _repo.softDeleteHistoryEntry(e.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Rate entry deleted')),
+      );
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(firestoreUserMessage(err, action: 'Delete'))),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _softDeleteAll() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear all rate history?'),
+        content: const Text(
+          'Soft-deletes every live rate history entry. '
+          'Use Show deleted → Clear trash for permanent removal.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear all'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final n = await _repo.softDeleteAllHistory();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(n == 0 ? 'Nothing to clear' : 'Cleared $n entries')),
+      );
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(firestoreUserMessage(err, action: 'Clear history'))),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _clearTrash() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Permanently clear deleted?'),
+        content: const Text(
+          'Permanently removes soft-deleted rate history. Cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear permanently'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final n = await _repo.permanentlyClearDeletedHistory();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(n == 0 ? 'Trash already empty' : 'Removed $n deleted entries')),
+      );
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(firestoreUserMessage(err, action: 'Clear trash'))),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AdminPageScaffold(
       title: 'Gold rate history',
       actions: [
+        IconButton(
+          tooltip: _showDeleted ? 'Clear trash' : 'Clear all history',
+          onPressed: _busy ? null : (_showDeleted ? _clearTrash : _softDeleteAll),
+          icon: Icon(
+            _showDeleted ? Icons.delete_forever_outlined : Icons.delete_sweep_outlined,
+            color: Colors.white,
+          ),
+        ),
         if (_filtersVisible || _hasActiveFilters)
           TextButton(
             onPressed: _clearFilters,
@@ -181,6 +302,28 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
       ],
       body: Column(
         children: [
+          Material(
+            color: AppColors.softGoldBg.withValues(alpha: 0.45),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
+                children: [
+                  FilterChip(
+                    label: Text(_showDeleted ? 'Showing deleted' : 'Show deleted'),
+                    selected: _showDeleted,
+                    onSelected: _busy ? null : (v) => setState(() => _showDeleted = v),
+                  ),
+                  const Spacer(),
+                  if (_busy)
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                ],
+              ),
+            ),
+          ),
           if (_filtersVisible)
             _FiltersBar(
               dateFilter: _dateFilter,
@@ -200,14 +343,14 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
             ),
           Expanded(
             child: StreamBuilder<List<MetalRatesHistoryEntry>>(
-              stream: _repo.watchRateHistory(limit: 200),
+              stream: _repo.watchRateHistory(limit: 200, includeDeleted: _showDeleted),
               builder: (context, snap) {
                 if (snap.hasError) {
                   return Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        'Could not load history: ${snap.error}',
+                        firestoreUserMessage(snap.error!),
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.redAccent),
                       ),
@@ -231,15 +374,17 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
                           Icon(Icons.history, size: 48, color: AppColors.deepGold.withValues(alpha: 0.7)),
                           const SizedBox(height: 12),
                           Text(
-                            'No rate history yet',
+                            _showDeleted ? 'No deleted rate history' : 'No rate history yet',
                             style: GoogleFonts.cinzel(fontWeight: FontWeight.w700, fontSize: 16),
                           ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Save live rates from the admin panel to start keeping history.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: Colors.black54),
-                          ),
+                          if (!_showDeleted) ...[
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Save live rates from the admin panel to start keeping history.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.black54),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -266,16 +411,19 @@ class _AdminRateHistoryScreenState extends State<AdminRateHistoryScreen> {
                       );
                     }
                     final i = index - 1;
+                    final entry = history[i];
                     return _HistoryTile(
-                      entry: history[i],
+                      entry: entry,
                       caratFilter: _caratFilter,
                       isLatest: i == 0 &&
+                          !_showDeleted &&
                           _dateFilter == _DateRangeFilter.all &&
                           _caratFilter == _CaratFilter.all &&
                           _rateOp == _RateOp.any &&
                           _customRange == null,
                       currency: _currency,
                       dateFmt: _dateFmt,
+                      onDelete: entry.isDeleted || _busy ? null : () => _softDeleteOne(entry),
                     );
                   },
                 );
@@ -510,6 +658,7 @@ class _HistoryTile extends StatelessWidget {
     required this.isLatest,
     required this.currency,
     required this.dateFmt,
+    this.onDelete,
   });
 
   final MetalRatesHistoryEntry entry;
@@ -517,6 +666,7 @@ class _HistoryTile extends StatelessWidget {
   final bool isLatest;
   final NumberFormat currency;
   final DateFormat dateFmt;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -563,6 +713,26 @@ class _HistoryTile extends StatelessWidget {
                       'Latest',
                       style: TextStyle(color: AppColors.deepGold, fontWeight: FontWeight.w800, fontSize: 11),
                     ),
+                  ),
+                if (entry.isDeleted)
+                  Container(
+                    margin: const EdgeInsets.only(left: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade50,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'Deleted',
+                      style: TextStyle(color: Colors.red.shade800, fontWeight: FontWeight.w800, fontSize: 11),
+                    ),
+                  ),
+                if (onDelete != null)
+                  IconButton(
+                    tooltip: 'Delete',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onDelete,
+                    icon: const Icon(Icons.delete_outline, size: 20),
                   ),
               ],
             ),

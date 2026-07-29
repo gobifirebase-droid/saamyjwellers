@@ -49,6 +49,9 @@ class CatalogDataController extends ChangeNotifier {
   bool _hasDisplay = false;
   bool _hasBanners = false;
 
+  /// 0–1 while the first products snapshot is being parsed on the client.
+  double _productPrimeFraction = 0;
+
   bool get isStarted => _started;
 
   /// Minimum data needed to show the customer home catalog.
@@ -65,19 +68,30 @@ class CatalogDataController extends ChangeNotifier {
       return (0.9 + bonus).clamp(0.0, 1.0);
     }
     var p = 0.08; // started
-    if (_hasRates) p += 0.22;
-    if (_hasSettings) p += 0.1;
-    if (_hasDisplay) p += 0.08;
-    if (_hasBanners) p += 0.07;
-    if (_hasProducts) p += 0.45;
-    return p.clamp(0.0, 0.95);
+    if (_hasRates) p += 0.18;
+    if (_hasSettings) p += 0.06;
+    if (_hasDisplay) p += 0.04;
+    if (_hasBanners) p += 0.04;
+    // Map product parse 0→1 into ~36%→88% so splash keeps moving 63→90.
+    if (_hasProducts) {
+      p += 0.50;
+    } else {
+      p += 0.50 * _productPrimeFraction.clamp(0.0, 1.0);
+    }
+    return p.clamp(0.0, 0.92);
   }
 
   String get statusMessage {
     if (!_started) return 'Starting…';
     if (isCatalogReady) return 'Opening shop…';
     if (!_hasRates) return 'Loading rates…';
-    if (!_hasProducts) return 'Loading products…';
+    if (!_hasProducts) {
+      if (_productPrimeFraction > 0.02) {
+        final pct = (_productPrimeFraction * 100).round().clamp(1, 99);
+        return 'Loading products… $pct%';
+      }
+      return 'Loading products…';
+    }
     return 'Loading…';
   }
 
@@ -87,7 +101,17 @@ class CatalogDataController extends ChangeNotifier {
     _started = true;
 
     _rates = _CachedBroadcastStream(rateRepository.watchRates());
-    _products = _CachedBroadcastStream(productRepository.watchProducts());
+    _products = _CachedBroadcastStream(
+      productRepository.watchProducts(
+        onPrimeProgress: (fraction) {
+          if (_disposed || _hasProducts) return;
+          final next = fraction.clamp(0.0, 1.0);
+          if ((next - _productPrimeFraction).abs() < 0.01 && next < 1.0) return;
+          _productPrimeFraction = next;
+          notifyListeners();
+        },
+      ),
+    );
     _shopSettings = _CachedBroadcastStream(
       _delayed(const Duration(milliseconds: 250), shopSettingsRepository.watch),
     );
@@ -103,7 +127,10 @@ class CatalogDataController extends ChangeNotifier {
 
     _readySubs.addAll([
       _rates!.stream.listen((_) => _markReady(() => _hasRates = true)),
-      _products!.stream.listen((_) => _markReady(() => _hasProducts = true)),
+      _products!.stream.listen((_) => _markReady(() {
+            _hasProducts = true;
+            _productPrimeFraction = 1.0;
+          })),
       _shopSettings!.stream.listen((_) => _markReady(() => _hasSettings = true)),
       _catalogDisplay!.stream.listen((_) => _markReady(() => _hasDisplay = true)),
       _banners!.stream.listen((_) => _markReady(() => _hasBanners = true)),

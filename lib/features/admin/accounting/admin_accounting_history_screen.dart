@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:sj_app/core/firestore/firestore_user_message.dart';
 import 'package:sj_app/core/theme/app_theme.dart';
 import 'package:sj_app/core/widgets/admin_page_scaffold.dart';
 import 'package:sj_app/core/widgets/admin_print_preview_screen.dart';
@@ -26,9 +29,29 @@ class _AdminAccountingHistoryScreenState extends State<AdminAccountingHistoryScr
   final _expMaxCtrl = TextEditingController();
 
   bool _filtersVisible = false;
+  bool _showDeleted = false;
   DateTime? _fromDate;
   DateTime? _toDate;
   TallyFilter _tallyFilter = TallyFilter.all;
+
+  /// Stable stream so setState does not resubscribe and re-parse every day doc.
+  Stream<List<AccountingDayHistory>>? _historyStream;
+  bool? _streamIncludeDeleted;
+
+  /// Optimistic hide while Firestore delete/update is in flight.
+  final Set<String> _optimisticallyHiddenIds = {};
+
+  /// Last ids from the history stream (avoids re-fetching large day docs on clear-all).
+  List<String> _lastHistoryIds = const [];
+
+  Stream<List<AccountingDayHistory>> get _cachedHistoryStream {
+    if (_historyStream == null || _streamIncludeDeleted != _showDeleted) {
+      _streamIncludeDeleted = _showDeleted;
+      _optimisticallyHiddenIds.clear();
+      _historyStream = _repo.watchHistory(limit: 500, includeDeleted: _showDeleted);
+    }
+    return _historyStream!;
+  }
 
   @override
   void initState() {
@@ -117,7 +140,103 @@ class _AdminAccountingHistoryScreenState extends State<AdminAccountingHistoryScr
     );
   }
 
+  Future<bool> _softDeleteOne(AccountingDayHistory day) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete day record?'),
+        content: Text(
+          'Soft-delete closed day ${day.businessDate} (v${day.closeVersion})? '
+          'It will move to deleted and can be cleared permanently later.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return false;
+    setState(() => _optimisticallyHiddenIds.add(day.id));
+    try {
+      await _repo.softDeleteHistoryDay(day.id);
+      if (!mounted) return false;
+      _showSnack('Day record deleted');
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+      setState(() => _optimisticallyHiddenIds.remove(day.id));
+      _showSnack(firestoreUserMessage(e, action: 'Delete'));
+      return false;
+    }
+  }
+
+  Future<bool> _restoreOne(AccountingDayHistory day) async {
+    setState(() => _optimisticallyHiddenIds.add(day.id));
+    try {
+      await _repo.restoreHistoryDay(day.id);
+      if (!mounted) return false;
+      _showSnack('Day record restored');
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+      setState(() => _optimisticallyHiddenIds.remove(day.id));
+      _showSnack(firestoreUserMessage(e, action: 'Restore'));
+      return false;
+    }
+  }
+
+  Future<bool> _deleteForeverOne(AccountingDayHistory day) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete forever?'),
+        content: Text(
+          'Permanently delete ${day.businessDate} (v${day.closeVersion})? '
+          'This cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Delete forever'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return false;
+    // Hide immediately — do not block UI or resubscribe the history stream.
+    setState(() => _optimisticallyHiddenIds.add(day.id));
+    try {
+      await _repo.permanentlyDeleteHistoryDay(day.id);
+      if (!mounted) return false;
+      _showSnack('Day record permanently deleted');
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+      setState(() => _optimisticallyHiddenIds.remove(day.id));
+      _showSnack(firestoreUserMessage(e, action: 'Delete forever'));
+      return false;
+    }
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _clearHistory() async {
+    if (_showDeleted) {
+      await _clearTrash();
+      return;
+    }
     final ctrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
@@ -127,7 +246,10 @@ class _AdminAccountingHistoryScreenState extends State<AdminAccountingHistoryScr
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('Permanently delete all closed-day records. Type DELETE to confirm.'),
+            const Text(
+              'Soft-deletes every live closed-day record (not permanent). '
+              'Type DELETE to confirm.',
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: ctrl,
@@ -141,22 +263,80 @@ class _AdminAccountingHistoryScreenState extends State<AdminAccountingHistoryScr
           FilledButton(
             onPressed: () => Navigator.pop(ctx, ctrl.text.trim() == 'DELETE'),
             style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-            child: const Text('Clear history'),
+            child: const Text('Move to deleted'),
           ),
         ],
       ),
     );
-    ctrl.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
     if (ok != true || !mounted) return;
 
-    try {
-      final n = await _repo.clearAllHistory();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Cleared $n history record(s)')));
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
+    final ids = List<String>.from(_lastHistoryIds);
+    if (ids.isEmpty) {
+      _showSnack('Nothing to clear');
+      return;
     }
+    // Hide immediately; Firestore runs in background — no page spinner / back lock.
+    setState(() => _optimisticallyHiddenIds.addAll(ids));
+    _showSnack('Moved ${ids.length} record(s) to deleted');
+    unawaited(() async {
+      try {
+        final n = await _repo.softDeleteAllHistory(ids: ids);
+        if (!mounted) return;
+        if (n == 0) _showSnack('Nothing to clear');
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          for (final id in ids) {
+            _optimisticallyHiddenIds.remove(id);
+          }
+        });
+        _showSnack(firestoreUserMessage(e, action: 'Clear history'));
+      }
+    }());
+  }
+
+  Future<void> _clearTrash() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Permanently clear deleted?'),
+        content: const Text(
+          'Permanently removes soft-deleted closed-day records. Cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            child: const Text('Clear permanently'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final ids = List<String>.from(_lastHistoryIds);
+    if (ids.isEmpty) {
+      _showSnack('Trash already empty');
+      return;
+    }
+    setState(() => _optimisticallyHiddenIds.addAll(ids));
+    _showSnack('Removed ${ids.length} deleted record(s)');
+    unawaited(() async {
+      try {
+        final n = await _repo.permanentlyClearDeletedHistory(ids: ids);
+        if (!mounted) return;
+        if (n == 0) _showSnack('Trash already empty');
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          for (final id in ids) {
+            _optimisticallyHiddenIds.remove(id);
+          }
+        });
+        _showSnack(firestoreUserMessage(e, action: 'Clear trash'));
+      }
+    }());
   }
 
   @override
@@ -178,30 +358,61 @@ class _AdminAccountingHistoryScreenState extends State<AdminAccountingHistoryScr
           ),
         ),
         IconButton(
-          tooltip: 'Clear all history',
+          tooltip: _showDeleted ? 'Clear trash' : 'Clear all history',
           onPressed: _clearHistory,
-          icon: Icon(Icons.delete_sweep_outlined, color: Colors.red.shade700),
+          icon: Icon(
+            _showDeleted ? Icons.delete_forever_outlined : Icons.delete_sweep_outlined,
+            color: Colors.red.shade700,
+          ),
         ),
       ],
-      body: StreamBuilder<List<AccountingDayHistory>>(
-        stream: _repo.watchHistory(limit: 500),
-        builder: (context, snap) {
+      body: Column(
+        children: [
+          Material(
+            color: AppColors.softGoldBg.withValues(alpha: 0.45),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
+                children: [
+                  FilterChip(
+                    label: Text(_showDeleted ? 'Showing deleted' : 'Show deleted'),
+                    selected: _showDeleted,
+                    onSelected: (v) => setState(() {
+                      _showDeleted = v;
+                      // Stream getter recreates when includeDeleted changes.
+                    }),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: StreamBuilder<List<AccountingDayHistory>>(
+              stream: _cachedHistoryStream,
+              builder: (context, snap) {
           if (snap.hasError) {
-            return Center(child: Text('Error: ${snap.error}'));
+            return Center(child: Text(firestoreUserMessage(snap.error!)));
           }
           if (!snap.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
-          final all = snap.data!;
+          // Cache ids for clear-all / clear-trash (id-only updates, no re-fetch).
+          _lastHistoryIds =
+              snap.data!.map((d) => d.id).toList(growable: false);
+          final all = snap.data!
+              .where((d) => !_optimisticallyHiddenIds.contains(d.id))
+              .toList(growable: false);
           final filtered = AccountingHistoryFilter.apply(all, _filters);
           final totals = AccountingHistoryFilter.totals(filtered);
 
           if (all.isEmpty) {
-            return const Center(
+            return Center(
               child: Text(
-                'No closed days yet.\nUse Close day on the Accounting screen.',
+                _showDeleted
+                    ? 'No deleted closed days'
+                    : 'No closed days yet.\nUse Close day on the Accounting screen.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.black54),
+                style: const TextStyle(color: Colors.black54),
               ),
             );
           }
@@ -404,6 +615,18 @@ class _AdminAccountingHistoryScreenState extends State<AdminAccountingHistoryScr
                                     builder: (_) => _AccountingHistoryDetailScreen(
                                       filtered: f,
                                       onPrint: () => _printSingleReport(f),
+                                      onSoftDelete: h.isDeleted
+                                          ? null
+                                          : () async {
+                                              final deleted = await _softDeleteOne(h);
+                                              return deleted;
+                                            },
+                                      onRestore: !h.isDeleted
+                                          ? null
+                                          : () => _restoreOne(h),
+                                      onDeleteForever: !h.isDeleted
+                                          ? null
+                                          : () => _deleteForeverOne(h),
                                     ),
                                   ),
                                 );
@@ -444,6 +667,27 @@ class _AdminAccountingHistoryScreenState extends State<AdminAccountingHistoryScr
                                             ],
                                           ),
                                         ),
+                                        if (!h.isDeleted)
+                                          IconButton(
+                                            tooltip: 'Delete',
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed: () => _softDeleteOne(h),
+                                            icon: const Icon(Icons.delete_outline, size: 20),
+                                          )
+                                        else ...[
+                                          IconButton(
+                                            tooltip: 'Restore',
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed: () => _restoreOne(h),
+                                            icon: const Icon(Icons.restore, size: 20),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Delete forever',
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed: () => _deleteForeverOne(h),
+                                            icon: Icon(Icons.delete_forever, size: 20, color: Colors.red.shade700),
+                                          ),
+                                        ],
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                           decoration: BoxDecoration(
@@ -494,7 +738,8 @@ class _AdminAccountingHistoryScreenState extends State<AdminAccountingHistoryScr
                                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                                     ),
                                     Text(
-                                      'Closed ${closedFmt.format(h.closedAt)} · $versionLabel',
+                                      'Closed ${closedFmt.format(h.closedAt)} · $versionLabel'
+                                      '${h.isDeleted ? ' · Deleted' : ''}',
                                       style: const TextStyle(fontSize: 11, color: Colors.black54),
                                     ),
                                   ],
@@ -507,17 +752,29 @@ class _AdminAccountingHistoryScreenState extends State<AdminAccountingHistoryScr
               ),
             ],
           );
-        },
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
 class _AccountingHistoryDetailScreen extends StatelessWidget {
-  const _AccountingHistoryDetailScreen({required this.filtered, required this.onPrint});
+  const _AccountingHistoryDetailScreen({
+    required this.filtered,
+    required this.onPrint,
+    this.onSoftDelete,
+    this.onRestore,
+    this.onDeleteForever,
+  });
 
   final FilteredAccountingDay filtered;
   final VoidCallback onPrint;
+  final Future<bool> Function()? onSoftDelete;
+  final Future<bool> Function()? onRestore;
+  final Future<bool> Function()? onDeleteForever;
 
   @override
   Widget build(BuildContext context) {
@@ -531,6 +788,33 @@ class _AccountingHistoryDetailScreen extends StatelessWidget {
     return AdminPageScaffold(
       title: '$dayLabel · v${history.closeVersion}',
       actions: [
+        if (onRestore != null)
+          IconButton(
+            onPressed: () async {
+              final ok = await onRestore!();
+              if (ok && context.mounted) Navigator.of(context).pop();
+            },
+            tooltip: 'Restore',
+            icon: const Icon(Icons.restore),
+          ),
+        if (onDeleteForever != null)
+          IconButton(
+            onPressed: () async {
+              final ok = await onDeleteForever!();
+              if (ok && context.mounted) Navigator.of(context).pop();
+            },
+            tooltip: 'Delete forever',
+            icon: const Icon(Icons.delete_forever),
+          ),
+        if (onSoftDelete != null)
+          IconButton(
+            onPressed: () async {
+              final deleted = await onSoftDelete!();
+              if (deleted && context.mounted) Navigator.of(context).pop();
+            },
+            tooltip: 'Delete',
+            icon: const Icon(Icons.delete_outline),
+          ),
         IconButton(onPressed: onPrint, tooltip: 'Print report', icon: const Icon(Icons.print_outlined)),
       ],
       body: ListView(
@@ -586,7 +870,11 @@ class _AccountingHistoryDetailScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 6),
-                Text('Closed ${closedFmt.format(history.closedAt)}', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                Text(
+                  'Closed ${closedFmt.format(history.closedAt)}'
+                  '${history.isDeleted ? ' · Deleted' : ''}',
+                  style: const TextStyle(fontSize: 11, color: Colors.black54),
+                ),
                 const SizedBox(height: 14),
                 const Divider(height: 1),
                 const SizedBox(height: 12),
