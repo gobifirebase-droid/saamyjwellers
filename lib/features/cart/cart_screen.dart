@@ -4,13 +4,13 @@ import 'package:intl/intl.dart' hide TextDirection;
 import 'package:provider/provider.dart';
 import 'package:sj_app/core/responsive/responsive.dart';
 import 'package:sj_app/core/theme/app_theme.dart';
-import 'package:sj_app/core/widgets/enquiry_form_dialog.dart';
 import 'package:sj_app/data/models/shop_settings.dart';
 import 'package:sj_app/data/repositories/enquiry_repository.dart';
 import 'package:sj_app/data/repositories/order_repository.dart';
 import 'package:sj_app/data/repositories/shop_settings_repository.dart';
 import 'package:sj_app/features/auth/auth_gate.dart';
 import 'package:sj_app/features/auth/login_screen.dart';
+import 'package:sj_app/features/cart/enquiry_success_screen.dart';
 import 'package:sj_app/features/cart/order_success_screen.dart';
 import 'package:sj_app/features/cart/widgets/cart_item_tile.dart';
 import 'package:sj_app/features/cart/widgets/checkout_details_dialog.dart';
@@ -26,7 +26,6 @@ class CartScreen extends StatefulWidget {
 }
 
 class _CartScreenState extends State<CartScreen> {
-  bool _buying = false;
   late final OrderRepository _orderRepository;
   late final EnquiryRepository _enquiryRepository;
   late final ShopSettingsRepository _shopSettingsRepository;
@@ -43,15 +42,6 @@ class _CartScreenState extends State<CartScreen> {
     _shopSettingsStream = _shopSettingsRepository.watch();
   }
 
-  Future<void> _showInterestThanks({String customerName = ''}) async {
-    if (!mounted) return;
-    await showEnquirySubmittedDialog(
-      context: context,
-      settings: _cachedSettings,
-      customerName: customerName,
-    );
-  }
-
   Future<void> _submitInterest() async {
     final cart = context.read<CartController>();
     if (cart.items.isEmpty) return;
@@ -65,47 +55,28 @@ class _CartScreenState extends State<CartScreen> {
     if (details == null || !mounted) return;
 
     final items = List.of(cart.items);
-    setState(() => _buying = true);
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      useRootNavigator: true,
-      builder: (_) => const Center(
-        child: Card(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: CircularProgressIndicator(),
-          ),
+    final submitFuture = _enquiryRepository.submitInterest(
+      customerName: details.name,
+      mobileNumber: details.mobile,
+      city: details.city,
+      email: details.email,
+      notes: details.notes,
+      items: items,
+      userId: user?.id,
+      username: user?.username,
+    );
+
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => EnquirySuccessScreen(
+          submitFuture: submitFuture,
+          settings: _cachedSettings,
+          customerName: details.name,
+          onSubmitted: cart.clear,
         ),
       ),
     );
-
-    try {
-      await _enquiryRepository.submitInterest(
-        customerName: details.name,
-        mobileNumber: details.mobile,
-        city: details.city,
-        email: details.email,
-        notes: details.notes,
-        items: items,
-        userId: user?.id,
-        username: user?.username,
-      );
-      cart.clear();
-      if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop(); // loading
-      if (mounted) setState(() => _buying = false);
-      await _showInterestThanks(customerName: details.name);
-      if (!mounted) return;
-      Navigator.of(context).pop(); // leave cart
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop(); // loading
-      setState(() => _buying = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
-    }
   }
 
   Future<void> _placeOrder() async {
@@ -455,9 +426,7 @@ class _CartScreenState extends State<CartScreen> {
                               SizedBox(
                                 width: double.infinity,
                                 child: ElevatedButton(
-                                  onPressed: _buying
-                                      ? null
-                                      : () => _onPrimaryAction(canBuy),
+                                  onPressed: () => _onPrimaryAction(canBuy),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: Colors.white,
                                     foregroundColor: AppColors.deepGold,
@@ -466,21 +435,13 @@ class _CartScreenState extends State<CartScreen> {
                                       borderRadius: BorderRadius.circular(14),
                                     ),
                                   ),
-                                  child: _buying
-                                      ? const SizedBox(
-                                          height: 22,
-                                          width: 22,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : Text(
-                                          canBuy ? 'Buy now' : 'I am interested',
-                                          style: GoogleFonts.cinzel(
-                                            fontWeight: FontWeight.w700,
-                                            letterSpacing: 1,
-                                          ),
-                                        ),
+                                  child: Text(
+                                    canBuy ? 'Buy now' : 'I am interested',
+                                    style: GoogleFonts.cinzel(
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 1,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ],

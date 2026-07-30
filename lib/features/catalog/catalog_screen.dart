@@ -26,6 +26,7 @@ import 'package:sj_app/features/admin/products/admin_product_form_screen.dart';
 import 'package:sj_app/features/auth/auth_gate.dart';
 import 'package:sj_app/features/auth/login_screen.dart';
 import 'package:sj_app/features/cart/cart_screen.dart';
+import 'package:sj_app/features/cart/enquiry_success_screen.dart';
 import 'package:sj_app/features/catalog/catalog_filters.dart';
 import 'package:sj_app/features/catalog/widgets/catalog_filters_sheet.dart';
 import 'package:sj_app/features/catalog/widgets/category_filter_bar.dart';
@@ -85,6 +86,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
   // Until settings load, fall back to Earrings. "Home" / All still resets to All.
   String _category = ShopSettings.defaultHomeCategory;
   bool _homeCategoryApplied = false;
+  /// Latest shop settings from the catalog stream (for enquire thank-you).
+  ShopSettings _cachedShopSettings = ShopSettings.defaults();
   String? _bannerTypeFilter;
   /// Catalog weight preset: null = all. See [WeightPresets].
   String? _weightPreset;
@@ -240,54 +243,27 @@ class _CatalogScreenState extends State<CatalogScreen> {
     );
     if (details == null || !mounted) return;
 
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const Center(
-        child: Card(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: CircularProgressIndicator(),
-          ),
+    final submitFuture = _enquiryRepository.submitInterest(
+      customerName: details.name,
+      mobileNumber: details.mobile,
+      city: details.city,
+      email: details.email,
+      notes: details.notes,
+      items: [CartItem(product: product)],
+      userId: user?.id,
+      username: user?.username,
+    );
+
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => EnquirySuccessScreen(
+          submitFuture: submitFuture,
+          settings: _cachedShopSettings,
+          customerName: details.name,
         ),
       ),
     );
-
-    try {
-      await _enquiryRepository.submitInterest(
-        customerName: details.name,
-        mobileNumber: details.mobile,
-        city: details.city,
-        email: details.email,
-        notes: details.notes,
-        items: [CartItem(product: product)],
-        userId: user?.id,
-        username: user?.username,
-      );
-      if (!mounted) return;
-      Navigator.of(context).pop(); // loading
-      // Prefer cached settings — do not block thank-you on another Firestore get.
-      ShopSettings settings;
-      try {
-        settings = await _catalogData.shopSettingsRepository
-            .get()
-            .timeout(const Duration(seconds: 2));
-      } catch (_) {
-        settings = ShopSettings.defaults();
-      }
-      if (!mounted) return;
-      await showEnquirySubmittedDialog(
-        context: context,
-        settings: settings,
-        customerName: details.name,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.of(context).pop(); // loading
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
-    }
   }
 
   List<ProductModel> _applyFilters(
@@ -624,6 +600,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
               stream: _shopSettingsStream,
               builder: (context, shopSnap) {
                 final shop = shopSnap.data ?? ShopSettings.defaults();
+                _cachedShopSettings = shop;
                 if (shopSnap.hasData && !_homeCategoryApplied) {
                   final landing = shop.effectiveHomeDefaultCategory;
                   WidgetsBinding.instance.addPostFrameCallback((_) {

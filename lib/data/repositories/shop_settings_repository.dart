@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:sj_app/core/firestore/firestore_client.dart';
 import 'package:sj_app/core/firestore/firestore_paths.dart';
@@ -24,8 +26,17 @@ class ShopSettingsRepository {
     return ShopSettings.fromMap(doc.data());
   }
 
+  /// Persists settings. Returns as soon as the write is acknowledged or after a
+  /// short timeout — Firestore often already applied locally before the server
+  /// round-trip finishes (admin UI was waiting on that lag).
   Future<void> save(ShopSettings settings) async {
-    await _doc.set(settings.toMap(), SetOptions(merge: true));
+    final write = _doc.set(settings.toMap(), SetOptions(merge: true));
+    unawaited(write.then((_) {}, onError: (_) {}));
+    try {
+      await write.timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      // Local/cache write usually already applied; stream watchers update UI.
+    }
   }
 
   Future<void> setOnlineMode(bool online) async {
