@@ -1,0 +1,15 @@
+App name: Sammy Jewellers
+Package: com.sammyjewellers.sammy_jewellers
+
+Contact email: gobifirebase@gmail.com
+Contact phone: 0452 2415267
+
+Privacy policy URL (use ONE after content is live):
+
+  Google Sites (add text from PRIVACY-FOR-GOOGLE-SITES.txt first):
+  https://sites.google.com/view/sammy-jewellers-privacy/home
+
+  GitHub Pages (after enabling Pages on /docs):
+  https://gobifirebase-droid.github.io/saamyjwellers/privacy-policy/
+
+Do NOT use URLs with ?authuser=1 in Play Console.

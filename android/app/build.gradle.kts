@@ -27,7 +27,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.sammyjewellers.sammy_jewellers"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -42,7 +41,7 @@ android {
             create("release") {
                 keyAlias = keystoreProperties["keyAlias"] as String
                 keyPassword = keystoreProperties["keyPassword"] as String
-                storeFile = file(keystoreProperties["storeFile"] as String)
+                storeFile = rootProject.file(keystoreProperties["storeFile"] as String)
                 storePassword = keystoreProperties["storePassword"] as String
             }
         }
@@ -50,8 +49,9 @@ android {
 
     buildTypes {
         release {
-            // Play Store: add android/key.properties + upload keystore (see SECURITY.md).
-            // Without key.properties, falls back to debug signing (dev only — not for store).
+            // Play Store: run android/create_upload_keystore.ps1 (or copy
+            // key.properties.example → key.properties + upload-keystore.jks).
+            // Without key.properties, falls back to debug signing (dev only).
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {

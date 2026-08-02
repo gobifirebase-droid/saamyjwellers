@@ -1,0 +1,40 @@
+Privacy Policy – Sammy Jewellers App
+Last updated: 2 August 2026
+
+WHO WE ARE
+Sammy Jewellers ("we", "us") operates the Sammy Jewellers mobile application (package com.sammyjewellers.sammy_jewellers).
+
+INFORMATION WE COLLECT
+• Account details: name, username, contact number, and related profile data when you register or sign in
+• Order and enquiry details: products of interest and delivery/contact information you submit
+• Technical data needed to run the service (via Google Firebase / Cloud Firestore)
+
+HOW WE USE INFORMATION
+• To process orders and enquiries
+• To contact you about your requests
+• To operate catalog, rates, and store administration features
+• To improve and secure the app
+
+DATA STORAGE
+Data is stored using Google Firebase / Cloud Firestore. Access is limited to store operations and systems we control.
+
+SHARING
+• We do not sell your personal information
+• We may use service providers (for example Google Firebase and email delivery) only to operate the app
+• We may disclose information if required by law
+
+SECURITY
+We use reasonable technical measures to protect data. No method of transmission or storage is 100% secure.
+
+YOUR CHOICES
+You may request correction or deletion of your account or order-related data by contacting us.
+
+CHILDREN
+The app is not directed at children under 13.
+
+CONTACT
+Email: gobifirebase@gmail.com
+Phone: 0452 2415267
+
+CHANGES
+We may update this policy and will post the new version at this URL.
